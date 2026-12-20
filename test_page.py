@@ -27,6 +27,7 @@ SAFARI_MUTED = (
     "For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says."
 )
 MUTED = "The microphone is muted, so Verbatim can't hear you. Check your Mac's sound settings and your headset."
+NO_MODEL = "To tidy up or ask questions, connect a model. Follow step 4 in SETUP.md, then start live.py again."
 SPOKEN = "Word0 word1 word2 Margaret"  # what fake_transcribe reads from the fake microphone
 NO_SPEAKERS = "To label speakers, follow step 2 in SETUP.md, then come back to this page."
 # What transcribe.py is taken to find in the app's sound of a session, when its speakers are labelled
@@ -63,13 +64,15 @@ class Server:
         self.speakers_ready = True
         self.jobs_run = threading.Event()  # a file is transcribed, or a draft written, only while this is set
         self.jobs_run.set()
-        self.answers_run = threading.Event()  # Claude answers only while this is set
+        self.answers_run = threading.Event()  # the model answers only while this is set
         self.answers_run.set()
         listener = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://localhost:{listener.getsockname()[1]}"
         monkeypatch.setattr(live, "ORIGIN", self.url)
         monkeypatch.setattr(live, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")  # not built
         monkeypatch.setattr(live, "speaker_model_ready", lambda: self.speakers_ready)
+        for name in ("TRANSCRIBE_MODEL_URL", "TRANSCRIBE_MODEL", "TRANSCRIBE_CLAUDE_MODEL"):
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(tidy, "has_credentials", lambda: True)
 
         @contextlib.asynccontextmanager
@@ -85,9 +88,9 @@ class Server:
                 return list(LABELLED)
             return await test_live.fake_transcribe_file(path, speakers, clean)
 
-        async def generate(system, user):
+        async def write(system, user):
             await live.asyncio.to_thread(self.jobs_run.wait)
-            return await test_live.fake_generate(system, user)
+            return await test_live.fake_write(system, user)
 
         async def answer(system, user):
             await live.asyncio.to_thread(self.answers_run.wait)
@@ -96,7 +99,7 @@ class Server:
 
         app = live.create_app(
             test_live.fake_transcribe,
-            {"gemma": generate, "claude": test_live.fake_claude},
+            write,
             transcribe_file,
             self.folder,
             answer,
@@ -152,13 +155,13 @@ def page(browser):
 
 def open_page(page, server):
     """Load the page and wait until live.py has said what is set up."""
-    with page.expect_response("**/claude"), page.expect_response("**/speakers"), page.expect_response("**/apps"):
+    with page.expect_response("**/model"), page.expect_response("**/speakers"), page.expect_response("**/apps"):
         page.goto(server.url)
 
 
 def regain_focus(page):
     """Fire the event the page gets when its tab or window is chosen again, and wait for what it asks live.py."""
-    with page.expect_response("**/claude"), page.expect_response("**/speakers"):
+    with page.expect_response("**/model"), page.expect_response("**/speakers"):
         page.evaluate("window.dispatchEvent(new Event('focus'))")
 
 
@@ -289,7 +292,7 @@ def test_a_me_session_runs_from_start_to_stop(page, server):
     expect(page.locator("#toggle")).to_have_text("Start")
     expect(page.locator("#toggle")).to_be_enabled()
     expect(page.locator("#modes")).to_be_visible()
-    expect(page.locator("#tidy-buttons")).to_be_visible()
+    expect(page.locator("#tidy")).to_be_visible()
     expect(page.locator("#player")).to_be_visible()
     expect(page.locator("#notes")).to_have_value("Ask about the ladder")
 
@@ -348,9 +351,9 @@ def test_the_tab_title_says_when_a_tidy_runs(page, server):
     start_session(page)
     expect(page.locator("#transcript .word:not(.live)")).to_have_count(4)
     page.click("#toggle")
-    expect(page.locator("#tidy-buttons")).to_be_visible()
+    expect(page.locator("#tidy")).to_be_visible()
     server.jobs_run.clear()
-    page.click("#tidy-local")
+    page.click("#tidy")
     expect(page).to_have_title("Tidying - Verbatim")
     server.jobs_run.set()
     expect(page.locator("#draft-pane")).to_be_visible()
@@ -412,12 +415,12 @@ def test_a_shortcut_does_nothing_when_its_button_is_off(page, server):
     start_session(page)
     expect(page.locator("#transcript .word:not(.live)")).to_have_count(4)
     page.click("#toggle")
-    expect(page.locator("#tidy-buttons")).to_be_visible()
-    page.click("#tidy-local")
+    expect(page.locator("#tidy")).to_be_visible()
+    page.click("#tidy")
     expect(page.locator("#toggle")).to_be_disabled()
     page.keyboard.press("Control+Shift+KeyS")
     # A start would clear the status
-    expect(page.locator("#status")).to_have_text("Gemma is reading the transcript on this Mac. It usually takes about half a minute.")
+    expect(page.locator("#status")).to_have_text("claude-opus-5-5 is reading the transcript. It and your notes are sent to Anthropic.")
     expect(page.locator("#toggle")).to_be_disabled()
     server.jobs_run.set()
     expect(page.locator("#draft-pane")).to_be_visible()
@@ -465,7 +468,7 @@ def count_answers(page):
 def test_a_question_is_sent_with_enter_and_shift_enter_adds_a_line(page, server):
     open_page(page, server)
     finish_session(page)
-    expect(page.locator("#claude-pane #question")).to_be_visible()
+    expect(page.locator("#questions-pane #question")).to_be_visible()
     expect(page.locator("#top #question")).to_have_count(0)  # the top bar is full
     sent = count_answers(page)
     page.click("#question")
@@ -524,7 +527,7 @@ def test_a_question_sends_the_transcript_grey_text_too_the_notes_and_the_files(p
     assert newest(page, ".said").text_content() == (
         f"{live.QUESTION_PROMPT}\n\n{material}|{asked('What did they say?', transcript, 'Ask about VAT')}"
     )
-    [record] = server.folder.glob("*-claude.md")
+    [record] = server.folder.glob("*-model.md")
     assert re.search(r"^## Ask, .+\n\nQuestion: What did they say\?\n", record.read_text(), re.MULTILINE)
 
 
@@ -538,14 +541,14 @@ def test_a_question_can_be_asked_after_a_session_until_the_next_one_starts(page,
         if mode == "file":
             choose_file(page)
             page.click("#toggle")
-            expect(page.locator("#tidy-buttons")).to_be_visible()
+            expect(page.locator("#tidy")).to_be_visible()
         else:
             finish_session(page)
     ask(page, "Who spoke?")
     expect(newest(page, ".said")).to_contain_text("My question: Who spoke?")
     expect(page.locator("#cost")).to_have_text("Estimated cost of this session: $0.009")  # so the answer has ended
     expect(page.locator("#question")).to_have_value("")
-    [record] = server.folder.glob("*-claude.md")
+    [record] = server.folder.glob("*-model.md")
     assert re.search(r"^## Ask, .+\n\nQuestion: Who spoke\?\n", record.read_text(), re.MULTILINE)
     page.fill("#question", "A question about the old session")
     if mode != "file":
@@ -556,18 +559,18 @@ def test_a_question_can_be_asked_after_a_session_until_the_next_one_starts(page,
 
 
 @pytest.mark.parametrize("mode", ["me", "call", "listen"])
-def test_nothing_on_the_page_uses_claude_while_a_session_records(page, server, mode):
+def test_nothing_on_the_page_uses_a_model_while_a_session_records(page, server, mode):
     finish_session_with_an_app(page, server, "call")
-    expect(page.locator("#claude-pane")).to_be_visible()
-    expect(page.locator("#tidy-claude")).to_be_visible()
+    expect(page.locator("#questions-pane")).to_be_visible()
+    expect(page.locator("#tidy")).to_be_visible()
     page.click(f"#mode-choice label:has(input[value={mode}])")
     start_session(page)
     expect(page.locator("#transcript .word:not(.live)")).not_to_have_count(0)
-    for control in ("#claude-pane", "#question", "#ask", "#reference-pick", "#tidy-claude"):
+    for control in ("#questions-pane", "#question", "#ask", "#reference-pick", "#tidy"):
         expect(page.locator(control)).to_be_hidden()
     assert "claude" not in page.locator("body").inner_text().lower()
     page.click("#toggle")
-    expect(page.locator("#claude-pane")).to_be_visible()
+    expect(page.locator("#questions-pane")).to_be_visible()
 
 
 def test_the_panel_shows_when_the_connection_is_lost_during_a_session(page, server):
@@ -586,10 +589,10 @@ def test_a_chosen_file_is_named_under_the_box_and_can_be_removed(page, server, m
     if mode == "file":
         choose_file(page)
         page.click("#toggle")
-        expect(page.locator("#tidy-buttons")).to_be_visible()
+        expect(page.locator("#tidy")).to_be_visible()
     else:
         finish_session(page)
-    expect(page.locator("#claude-pane #reference-pick")).to_be_visible()
+    expect(page.locator("#questions-pane #reference-pick")).to_be_visible()
     expect(page.locator("#reference-name")).to_have_text("Add file")
     expect(page.locator("#reference-remove")).to_be_hidden()
     page.set_input_files("#reference", {"name": "cv.txt", "mimeType": "text/plain", "buffer": b"Ten years of plumbing."})
@@ -609,7 +612,7 @@ def test_a_file_that_is_not_text_is_not_added(page, server):
     open_page(page, server)
     finish_session(page)
     page.set_input_files("#reference", {"name": "cv.pdf", "mimeType": "application/pdf", "buffer": b"%PDF"})
-    expect(page.locator("#status")).to_have_text("Choose a .md or .txt file for Claude to read.")
+    expect(page.locator("#status")).to_have_text("Choose a .md or .txt file.")
     expect(page.locator("#reference-name")).to_have_text("Add file")
 
 
@@ -634,12 +637,12 @@ def test_two_questions_at_once_both_finish_in_their_own_items(page, server):
     server.answers_run.clear()
     ask(page, "Who spoke?")
     ask(page, "And when?")
-    expect(page.locator("#items .said")).to_have_text(["Claude is reading the transcript…"] * 2)
+    expect(page.locator("#items .said")).to_have_text(["Reading the transcript…"] * 2)
     server.answers_run.set()
     expect(page.locator("#items .said").nth(0)).to_contain_text("My question: And when?")
     expect(page.locator("#items .said").nth(1)).to_contain_text("My question: Who spoke?")
     expect(page.locator("#cost")).to_have_text("Estimated cost of this session: $0.019")
-    [record] = server.folder.glob("*-claude.md")
+    [record] = server.folder.glob("*-model.md")
     assert re.findall(r"^Question: (.+)$", record.read_text(), re.MULTILINE) == ["Who spoke?", "And when?"]
     assert record.read_text().count("Estimated cost: $0.009256") == 2
 
@@ -678,13 +681,13 @@ def test_a_request_still_running_when_a_new_session_starts_adds_nothing_to_it(pa
 def test_the_panel_folds_and_opens_again(page, server):
     open_page(page, server)
     finish_session(page)
-    fold = page.locator("#fold-claude")
-    expect(fold).to_have_attribute("aria-label", "Hide From Claude")
+    fold = page.locator("#fold-questions")
+    expect(fold).to_have_attribute("aria-label", "Hide questions")
     fold.click()
     expect(page.locator("#question")).to_be_hidden()
     expect(fold).to_have_attribute("aria-expanded", "false")
-    expect(fold).to_have_attribute("aria-label", "Show From Claude")
-    assert page.locator("#claude-pane").bounding_box()["width"] < 60
+    expect(fold).to_have_attribute("aria-label", "Show questions")
+    assert page.locator("#questions-pane").bounding_box()["width"] < 60
     expect(page.locator("#notes")).to_be_visible()  # each pane folds on its own
     page.click("#fold-notes")
     expect(page.locator("#notes")).to_be_hidden()
@@ -719,19 +722,19 @@ def test_new_items_do_not_move_an_earlier_one_the_user_is_reading(page, server):
     assert page.evaluate("$('items').scrollTop") == 0
 
 
-def test_the_panel_adds_up_what_claude_cost(page, server):
+def test_the_panel_adds_up_what_claude_costs(page, server):
     open_page(page, server)
     finish_session(page)
     cost = page.locator("#cost")
     expect(cost).to_have_text("")
     ask(page, "Who spoke?")
     expect(cost).to_have_text("Estimated cost of this session: $0.009")
-    page.fill("#notes", "refuse")  # fake_claude refuses this, and it is still billed
-    page.click("#tidy-claude")
+    page.fill("#notes", "refuse")  # fake_write refuses this, and it is still billed
+    page.click("#tidy")
     expect(page.locator("#status")).to_have_text("Could not tidy up. Claude would not tidy this transcript.")
     expect(cost).to_have_text("Estimated cost of this session: $0.019")
     page.fill("#notes", "ladder")
-    page.click("#tidy-claude")
+    page.click("#tidy")
     expect(page.locator("#draft-pane")).to_be_visible()
     expect(cost).to_have_text("Estimated cost of this session: $0.028")
     ask(page, "cut off")  # what this one used is not known
@@ -806,7 +809,7 @@ NO_REPLY = (
     ("question", "shown"),
     [
         ("no key", "Could not answer the question. Claude needs a sign-in."),
-        ("silent", "Could not answer the question. Claude gave no answer. Press Ask again."),
+        ("silent", "Could not answer the question. The model gave no answer. Press Ask again."),
         ("cut off", f"{live.QUESTION_PROMPT}| Claude stopped early."),
     ],
 )
@@ -847,19 +850,19 @@ def test_a_question_can_be_sent_again_when_live_py_does_not_reply(page, server):
 def test_a_question_says_so_when_live_py_hangs(page, server):
     open_page(page, server)
     finish_session(page)
-    page.evaluate("const wait = AbortSignal.timeout; AbortSignal.timeout = ms => wait.call(AbortSignal, ms === ANSWER_WAIT ? 300 : ms)")
+    page.evaluate("const wait = AbortSignal.timeout; AbortSignal.timeout = ms => wait.call(AbortSignal, ms === MODEL_WAIT ? 300 : ms)")
     page.route("**/answer?*", lambda route: None)  # never answered
     ask(page, "Who spoke?")
     expect(newest(page, ".said")).to_have_text(NO_REPLY)
     expect(page.locator("#question")).to_have_value("Who spoke?")
 
 
-def test_the_box_says_what_is_sent_and_is_off_until_claude_is_set_up(page, server, monkeypatch):
+def test_the_box_says_what_is_sent_and_is_off_until_a_model_is_connected(page, server, monkeypatch):
     open_page(page, server)
     finish_session(page)
     sending = (
-        "Ask sends the transcript, your notes and any reference files to Anthropic. Claude can be wrong, so "
-        "check an answer before you use it. Answers are saved in the transcripts folder."
+        "Ask sends the transcript, your notes and any reference files to claude-opus-5-5, through Anthropic. "
+        "It can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder."
     )
     expect(page.locator("#ask-note")).to_have_text(sending)
     page.fill("#question", "Who spoke?")
@@ -868,8 +871,11 @@ def test_the_box_says_what_is_sent_and_is_off_until_claude_is_set_up(page, serve
     regain_focus(page)
     expect(page.locator("#ask")).to_be_disabled()
     expect(page.locator("#ask-note")).to_have_text(
-        "To use Claude, follow step 5 in SETUP.md, then come back to this page. If you add a key to .env, start live.py again."
+        NO_MODEL
     )
+    expect(page.locator("#tidy")).to_be_disabled()
+    expect(page.locator("#tidy")).to_have_attribute("title", NO_MODEL)
+    expect(page.locator("#reference")).to_be_disabled()
     page.press("#question", "Enter")
     expect(page.locator("#items > article")).to_have_count(0)
     expect(page.locator("#question")).to_have_value("Who spoke?")
@@ -878,6 +884,25 @@ def test_the_box_says_what_is_sent_and_is_off_until_claude_is_set_up(page, serve
     regain_focus(page)
     expect(page.locator("#ask")).to_be_enabled()
     expect(page.locator("#ask-note")).to_have_text(sending)
+
+
+def test_a_model_server_is_named_and_shows_no_cost(page, server, monkeypatch):
+    monkeypatch.setenv("TRANSCRIBE_MODEL_URL", "http://localhost:9/v1")
+    monkeypatch.setenv("TRANSCRIBE_MODEL", "small-model")
+    open_page(page, server)
+    finish_session(page)
+    place = "a model server on this Mac"
+    expect(page.locator("#ask-note")).to_contain_text(f"to small-model, through {place}. It can be wrong")
+    expect(page.locator("#tidy")).to_have_attribute("title", f"Uses small-model. Sends the transcript and your notes to {place}.")
+    with page.expect_response("**/cost?*"):
+        ask(page, "Who spoke?")
+    expect(newest(page, ".said")).to_contain_text("My question: Who spoke?")
+    expect(page.locator("#cost")).to_have_text("")
+    server.jobs_run.clear()
+    page.click("#tidy")
+    expect(page.locator("#status")).to_have_text(f"small-model is reading the transcript. It and your notes are sent to {place}.")
+    server.jobs_run.set()
+    expect(page.locator("#draft-pane")).to_be_visible()
 
 
 LONG_TRANSCRIPT = """showParagraphs(Array.from({length: 60}, (_, i) =>
@@ -891,11 +916,11 @@ def test_the_notes_the_transcript_and_the_panel_fit_a_small_window(page, server)
     ask(page, "Who spoke?")
     expect(newest(page, ".said")).to_contain_text("My question: Who spoke?")
     page.evaluate(LONG_TRANSCRIPT)
-    boxes = [page.locator(pane).bounding_box() for pane in ("#notes-pane", "#transcript-pane", "#claude-pane")]
+    boxes = [page.locator(pane).bounding_box() for pane in ("#notes-pane", "#transcript-pane", "#questions-pane")]
     assert [box["width"] >= least for box, least in zip(boxes, (300, 500, 300), strict=True)] == [True] * 3
     for left, right in zip(boxes, [*boxes[1:], {"x": 1280}], strict=True):
         assert left["x"] + left["width"] == pytest.approx(right["x"], abs=1)
-    assert page.evaluate("['notes-pane', 'transcript-pane', 'claude-pane', 'items'].filter(id => $(id).scrollWidth > $(id).clientWidth)") == []
+    assert page.evaluate("['notes-pane', 'transcript-pane', 'questions-pane', 'items'].filter(id => $(id).scrollWidth > $(id).clientWidth)") == []
     assert page.evaluate("document.documentElement.scrollHeight") == 700
     assert page.locator("#notes").bounding_box()["height"] > 300
     assert page.locator("#items").bounding_box()["height"] > 250
@@ -923,7 +948,7 @@ def test_the_end_of_the_transcript_stays_in_view_after_stop(page, server, width)
     assert page.evaluate(below) < 2
     page.click("#toggle")
     expect(page.locator("#toggle")).to_have_text("Start")
-    expect(page.locator("#claude-pane")).to_be_visible()
+    expect(page.locator("#questions-pane")).to_be_visible()
     assert page.evaluate(below) < 2
 
 
@@ -936,12 +961,12 @@ def test_every_pane_can_be_reached_in_a_narrow_window(page, server, width):
     expect(newest(page, ".said")).to_contain_text("My question: Who spoke?")
     # A new answer shows without scrolling to the panel
     expect(newest(page, ".said")).to_be_in_viewport()
-    assert page.evaluate("$('claude-pane').getBoundingClientRect().bottom <= innerHeight + 1") is True
+    assert page.evaluate("$('questions-pane').getBoundingClientRect().bottom <= innerHeight + 1") is True
     assert page.evaluate("document.querySelector('main').scrollWidth <= innerWidth") is True
     for pane, least in (("#notes", 60), ("#transcript", 20), ("#items", 100)):
         page.locator(pane).scroll_into_view_if_needed()
         assert page.locator(pane).bounding_box()["height"] >= least
-    page.click("#fold-claude")
+    page.click("#fold-questions")
     page.click("#fold-notes")
     expect(page.locator("#items")).to_be_hidden()
     expect(page.locator("#notes")).to_be_hidden()
@@ -953,7 +978,7 @@ def test_the_panel_stays_beside_a_draft(page, server):
     finish_session(page)
     ask(page, "Who spoke?")
     expect(newest(page, ".said")).to_contain_text("My question: Who spoke?")
-    page.click("#tidy-local")
+    page.click("#tidy")
     expect(page.locator("#draft-pane")).to_be_visible()
     expect(page.locator("#transcript-pane")).to_be_hidden()
     expect(page.locator("#items > article")).to_have_count(1)
@@ -1011,7 +1036,7 @@ def test_label_speakers_names_the_apps_voices_after_a_call(page, server):
     page.click("#label")
     expect(page).to_have_title("Labelling speakers - Verbatim")
     expect(page.locator("#status")).to_have_text("Labelling speakers. This can take a minute.")
-    for control in ("#toggle", "#tidy-local", "#tidy-claude", "#label", "#modes input[value=me]", "#clean"):
+    for control in ("#toggle", "#tidy", "#label", "#modes input[value=me]", "#clean"):
         expect(page.locator(control)).to_be_disabled()
     server.jobs_run.set()
     expect(page.locator("#status")).to_have_text(f"Saved to transcripts/{name}.md")
@@ -1029,7 +1054,7 @@ def test_label_speakers_names_the_apps_voices_after_a_call(page, server):
     expect(page.locator("#notes")).to_have_value("Ask about the ladder")
     expect(page.locator("#transcript button.at")).to_have_count(3)
     expect(page.locator("#track b")).to_have_count(3)  # the bar is drawn again for the new paragraphs
-    for control in ("#toggle", "#tidy-local", "#label", "#transcript button.at >> nth=1"):
+    for control in ("#toggle", "#tidy", "#label", "#transcript button.at >> nth=1"):
         expect(page.locator(control)).to_be_enabled()
     expect(page.locator("#top #label")).to_have_count(0)  # the top bar is full, so the button sits with the transcript
 
@@ -1050,12 +1075,12 @@ def test_label_speakers_is_not_offered_after_me_or_file(page, server):
     start_session(page)
     expect(page.locator("#transcript .word:not(.live)")).to_have_text(SPOKEN.split())
     page.click("#toggle")
-    expect(page.locator("#tidy-buttons")).to_be_visible()
+    expect(page.locator("#tidy")).to_be_visible()
     expect(page.locator("#label")).to_be_hidden()
     choose_file(page)
     page.click("#toggle")
     expect(page.locator("#transcript .paragraph > p:not(.gap)")).to_have_text(["Hello there. We should start."])
-    expect(page.locator("#tidy-buttons")).to_be_visible()
+    expect(page.locator("#tidy")).to_be_visible()
     expect(page.locator("#label")).to_be_hidden()
 
 
@@ -1099,7 +1124,7 @@ def test_label_speakers_shows_why_a_run_failed_and_can_be_pressed_again(page, se
 
 def test_label_speakers_is_hidden_while_a_draft_shows(page, server):
     finish_session_with_an_app(page, server, "call")
-    page.click("#tidy-local")
+    page.click("#tidy")
     expect(page.locator("#draft-pane")).to_be_visible()
     expect(page.locator("#label")).to_be_hidden()
     page.click("#back")

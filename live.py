@@ -55,9 +55,8 @@ HERE = Path(__file__).parent
 CALL_AUDIO_APP = HERE / "call_audio" / "CallAudio.app"
 MODES = {"me", "call", "listen"}  # your microphone, your microphone and an app, an app only
 MAX_GAP = 0.5  # seconds a stream can fall behind before the gap is filled with silence
-TIDY_TIMEOUT = 300  # seconds. An hour-long call takes about 30
-ANSWER_TIMEOUT = 30  # seconds, for a whole answer
-REFERENCE_TYPES = {".md", ".txt"}  # the files in the reference folder that Claude reads
+MODEL_TIMEOUT = 300  # seconds for a whole draft or answer. A large model on this Mac can take minutes
+REFERENCE_TYPES = {".md", ".txt"}  # the files in the reference folder that the model reads
 REFERENCE_MAX = 400_000  # characters, about 60,000 words. More would slow each answer and cost more
 FILE_TIMEOUT = 1800  # seconds. A 16-minute recording takes about 25 with speakers
 FILE_TYPES = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav"}  # what the page can send, and its audio type
@@ -66,7 +65,7 @@ NAME_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}"
 SAVED = {"transcript": "", "tidy": "-tidy"}  # the files the page can show in Finder, and how each one's name ends
 
 Usage = tidy.Usage
-UNKNOWN = Usage(None, None, None, None, None)  # a call that was stopped before Claude started to reply
+UNKNOWN = Usage(None, None, None, None, None)  # a call that was stopped before the model started to reply
 
 # Dollars per million tokens: input, 5-minute cache write, cache read, output. Checked on 16 December 2026 at
 # https://platform.claude.com/docs/en/about-claude/pricing
@@ -83,7 +82,7 @@ Generate = Callable[[str, str], Awaitable[tuple[str, Usage | None]]]
 
 Ask = Callable[[str, str], AsyncGenerator[str | Usage, None]]
 """Takes a system and a user message. Yields the answer as it is written, or raises AnswerError. Yields what it has used
-when Claude starts to reply, and again at the end. The last one counts."""
+when the model starts to reply, and again at the end. The last one counts."""
 
 TranscribeAny = Callable[[np.ndarray, bool, bool], tuple[str, list[Word]]]
 """Takes audio, whether to time each word, and whether to drop filler words and repeats. Returns the text and words."""
@@ -102,7 +101,7 @@ class FileTooLong(FileError):
 
 
 class AnswerError(Exception):
-    """Claude could not answer. The message tells the user what to do."""
+    """The model could not answer. The message tells the user what to do."""
 
 
 QUESTION_PROMPT = """\
@@ -315,217 +314,55 @@ def save(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-async def run_script(script: str, system: str, user: str) -> tuple[int | None, str]:
-    """Run a script in this folder as its own process, and send it the messages as JSON.
-
-    Returns its exit code and what it printed. The exit code is None if it took too long and was stopped, and then it
-    may have printed only part of its answer.
-    """
-    process = await asyncio.create_subprocess_exec(
-        *("uv", "run", "--offline", "--quiet", "--script", str(HERE / script)),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-    )
-    assert process.stdin and process.stdout  # both are pipes
-    answer = bytearray()
-    try:
-        async with asyncio.timeout(TIDY_TIMEOUT):
-            # If the script ends before it reads the messages, its exit code says why
-            with contextlib.suppress(ConnectionError):
-                process.stdin.write(json.dumps([system, user]).encode())
-                await process.stdin.drain()
-            process.stdin.close()
-            while chunk := await process.stdout.read(4096):
-                answer += chunk
-            await process.wait()
-    except TimeoutError:
-        return None, answer.decode(errors="ignore")  # it can end part way through a character
-    finally:
-        if process.returncode is None:
-            process.terminate()  # uv passes this on to the script
-            await process.wait()
-    return process.returncode, answer.decode()
-
-
-async def run_gemma(system: str, user: str) -> tuple[str, None]:
-    """Run tidy.py as its own process, so Gemma's memory is freed when it ends. Never uses the network."""
-    returncode, answer = await run_script("tidy.py", system, user)
-    if returncode is None:
-        raise tidy.TidyError("Gemma took too long. Close other apps to free some memory, then try again.")
-    if returncode == tidy.MODEL_MISSING:
-        raise tidy.TidyError(
-            f"Gemma is not downloaded. Run: uvx --from huggingface_hub hf download {tidy.MODEL_ID}. Then try again."
+def explain_failure(code: int | None, model: tidy.Model, tidying: bool) -> str:
+    """Return what to tell the user when a call to the model fails. The code is None if it took too long."""
+    if code is None:
+        return f"{model.name} took too long. Try again."
+    if code == tidy.TOO_LONG:
+        return (
+            f"{model.name} wrote too much and was stopped. Change your notes, then try again."
+            if tidying
+            else "The answer was cut short. Try again."
         )
-    if returncode == tidy.TOO_LONG:
-        raise tidy.TidyError("Gemma wrote too much and was stopped. Change your notes, then try again.")
-    if returncode:
-        raise tidy.TidyError(
-            "Gemma stopped early. Close other apps to free some memory, then try again. If it still fails, "
-            'repeat step 4 in SETUP.md. The terminal running live.py shows the error.'
-        )
-    return answer, None
-
-
-async def run_claude(system: str, user: str) -> tuple[str, Usage | None]:
-    """Run claude.py as its own process. It sends the transcript and notes to Anthropic."""
-    returncode, printed = await run_script("claude.py", system, user)
-    # Marks go round each report of what the call used, so every second part is one. The last part never is, unless the
-    # script was stopped while it printed a report. A call that fails is still billed, so its error says what it used
-    parts = printed.split(tidy.USAGE_MARK)
-    answer, used = "".join(parts[::2]), parts[1:-1:2]
-    usage = Usage(**json.loads(used[-1])) if used else None
-    if returncode is None:
-        raise tidy.TidyError("Claude took too long. Try again.", usage or UNKNOWN)
-    if returncode == tidy.NO_KEY:
-        raise tidy.TidyError('Claude needs a sign-in or an API key. Follow step 5 in SETUP.md, then start live.py again.')
-    if returncode == tidy.OFFLINE:
-        raise tidy.TidyError("Could not reach Claude. Check your internet connection, then try again.", usage)
-    if returncode == tidy.REFUSED:
-        raise tidy.TidyError("Claude would not tidy this transcript. Press Local tidy instead.", usage)
-    if returncode == tidy.TOO_LONG:
-        raise tidy.TidyError("Claude wrote too much and was stopped. Change your notes, then try again.", usage)
-    if returncode:
-        raise tidy.TidyError(
-            'Claude stopped early. If you have not set it up, follow step 5 in SETUP.md. '
-            "The terminal running live.py shows the error.",
-            usage,
-        )
-    return answer, usage
-
-
-def read_reference(folder: Path) -> list[tuple[str, str]]:
-    """Return the name and text of each .md and .txt file in the reference folder. The folder is optional.
-
-    Raises AnswerError if a file is not plain text.
-    """
-    if not folder.is_dir():
-        return []
-    files = []
-    for path in sorted(folder.iterdir()):
-        if path.suffix.lower() in REFERENCE_TYPES and path.is_file():
-            try:
-                files.append((path.name, path.read_text().strip()))
-            except UnicodeDecodeError:
-                raise AnswerError(
-                    f"{folder.name}/{path.name} is not plain text. Save it as plain text or remove it, then press Ask again."
-                ) from None
-    return files
-
-
-def add_reference(prompt: str, files: list[tuple[str, str]]) -> str:
-    """Return the system message: the prompt, then the name and text of each piece of reference material.
-
-    It stays the same between calls, so Claude can cache it. Raises AnswerError if there is too much text.
-    """
-    material = "\n\n".join(f"## {name}\n\n{text}" for name, text in files)
-    if len(material) > REFERENCE_MAX:
-        raise AnswerError(
-            "The reference files hold too much text for a quick answer. Keep them under about 60,000 words in total, "
-            "then press Ask again."
-        )
-    return f"{prompt}\n\nReference material:\n\n{material}" if material else prompt
-
-
-def build_question_prompt(question: str, transcript: str, notes: str, files: list[tuple[str, str]]) -> tuple[str, str]:
-    """Return the system and user messages that ask the user's own question. Raises AnswerError."""
-    system = add_reference(QUESTION_PROMPT, files)
-    return system, f"Transcript:\n{transcript}\n\nMy notes:\n{notes or 'None'}\n\nMy question:\n{question}"
-
-
-def read_chosen(sent: dict) -> list[tuple[str, str]]:
-    """Return the name and text of the file chosen on the page, if any. Raises an error if the page's message is malformed."""
-    chosen = sent.get("file")
-    # The name goes in the prompt and the record, so it must be one line
-    return [(" ".join(Path(chosen["name"]).name.split()), chosen["text"].strip())] if chosen else []
-
-
-def estimate_cost(usage: Usage) -> float | None:
-    """Return what the known tokens of one call to Claude cost in US dollars, or None if its model is not in PRICES."""
-    prices = PRICES.get(usage.model or "")
-    if prices is None:
-        return None
-    counts = (usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.output_tokens)
-    return sum((count or 0) * price for count, price in zip(counts, prices, strict=True)) / 1_000_000
-
-
-def format_cost(usage: Usage, sign: str = "") -> str:
-    """Return the estimated cost of one call to Claude in US dollars, with the sign before the number.
-
-    It is "unknown" for a model that is not in PRICES, and "at least" the rest if the output is not known.
-    """
-    cost = estimate_cost(usage)
-    if cost is None:
-        return "unknown"
-    return f"{'at least ' if usage.output_tokens is None else ''}{sign}{cost:.6f}"
-
-
-def format_total(usages: Sequence[Usage]) -> str:
-    """Return the estimated cost of several calls to Claude, such as "$0.019".
-
-    It starts "at least" if any call is not fully known, and is "unknown" if no call has a known cost.
-    """
-    costs = [estimate_cost(usage) for usage in usages]
-    if costs and all(cost is None for cost in costs):
-        return "unknown"
-    known = None not in costs and all(usage.output_tokens is not None for usage in usages)
-    return f"{'' if known else 'at least '}${sum(cost or 0 for cost in costs):.3f}"
-
-
-def format_usage(usage: Usage) -> str:
-    """Return the model, tokens and estimated cost of one call to Claude, as lines of a Claude record."""
-    cost = f"Estimated cost: {format_cost(usage, '$')}"
-    if usage.model is None:
-        return f"Tokens: usage unknown\n{cost}"
-    output = "output unknown" if usage.output_tokens is None else f"{usage.output_tokens} output"
-    return (
-        f"Model: {usage.model}\nTokens: {usage.input_tokens} input, {usage.cache_creation_input_tokens} cache write, "
-        f"{usage.cache_read_input_tokens} cache read, {output}\n{cost}"
+    if code == tidy.REFUSED:
+        return f"{model.name} would not {'tidy this transcript' if tidying else 'answer this one'}. Look in the transcript instead."
+    if model.script == "claude.py":
+        problems = {
+            tidy.NO_KEY: "Claude needs a sign-in or an API key. Follow step 4 in SETUP.md, then start live.py again.",
+            tidy.OFFLINE: "Could not reach Claude. Check your internet connection, then try again.",
+        }
+    else:
+        problems = {
+            tidy.NO_KEY: "The model server did not accept the key. Check TRANSCRIBE_MODEL_KEY in .env, then start live.py again.",
+            tidy.OFFLINE: "Could not reach the model server. Check that it is running, and that TRANSCRIBE_MODEL_URL in .env is right.",
+            tidy.MODEL_MISSING: f'The model server has no model called "{model.name}", or its address is wrong. Check TRANSCRIBE_MODEL '
+            "and TRANSCRIBE_MODEL_URL in .env, then start live.py again. The address usually ends in /v1.",
+            tidy.REJECTED: "The model server could not do this. It may be short of memory, or the text may be too long for the model. "
+            "The terminal running live.py shows what it said.",
+        }
+    return problems.get(
+        code,
+        f"{model.name} stopped early. Check step 4 in SETUP.md, then try again. The terminal running live.py shows the error.",
     )
 
 
-def log_usage(path: Path, name: str, call: str, usage: Usage) -> None:
-    """Add a row to the log of every call to Claude: the session, the kind of call, and what it used and cost.
+async def run_model(system: str, user: str, tidying: bool) -> AsyncGenerator[str | Usage, None]:
+    """Send the messages to the connected model, and yield its answer as it is written.
 
-    If the row cannot be written, the terminal says why. The user still gets their answer.
+    Its script runs as its own process. It yields what the call has used when the model starts to reply, and the total at
+    the end. If the model takes too long to start, it yields UNKNOWN, because the call may still be billed.
     """
-    row = io.StringIO()
-    cells = [f"{datetime.now():%Y-%m-%d %H:%M:%S}", name, call, *asdict(usage).values(), format_cost(usage)]
-    csv.writer(row, lineterminator="\n").writerow("unknown" if cell is None else cell for cell in cells)
-    try:
-        text = path.read_text() if path.exists() else ""
-        if text and not text.endswith("\n"):  # the user may have edited it
-            text += "\n"
-        save(path, (text or USAGE_HEADER) + row.getvalue())
-    except (OSError, UnicodeError) as error:
-        print(f"Could not add a row to {path.name}: {error}", file=sys.stderr, flush=True)
-
-
-def sent_files(files: list[tuple[str, str]]) -> dict[str, str]:
-    """Return a header that tells the page which files went to Claude. JSON keeps any name within plain ASCII."""
-    return {"X-Files": json.dumps([name for name, _ in files])}
-
-
-def format_answer(heading: str, question: str, text: str, files: list[str], usage: Usage) -> str:
-    """Return one answer as an entry of a Claude record. The files are the names of the reference material sent."""
-    lines = f"Reference: {', '.join(files) or 'none'}\n{format_usage(usage)}"
-    parts = [f"## {heading}", f"Question: {question}", text.strip(), lines]
-    return "\n\n".join(part for part in parts if part)
-
-
-async def run_answer(system: str, user: str) -> AsyncGenerator[str | Usage, None]:
-    """Run claude.py as its own process, and yield its answer as it is written.
-
-    It sends both messages to Anthropic. It yields what the call has used when Claude starts to reply, and the total at
-    the end. If Claude takes too long to start, it yields UNKNOWN, because the call may still be billed.
-    """
+    model = tidy.chosen_model()
+    if model is None:
+        raise AnswerError("No model is connected. Follow step 4 in SETUP.md, then start live.py again.")
     process = await asyncio.create_subprocess_exec(
-        *("uv", "run", "--offline", "--quiet", "--script", str(HERE / "claude.py"), "--answer"),
+        *("uv", "run", "--offline", "--quiet", "--script", str(HERE / model.script), *([] if tidying else ["--answer"])),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
     )
     assert process.stdin and process.stdout  # both are pipes
     # One deadline for the whole answer. Each wait gets its own timeout, because a timeout must not span a yield
-    deadline = asyncio.get_running_loop().time() + ANSWER_TIMEOUT
+    deadline = asyncio.get_running_loop().time() + MODEL_TIMEOUT
     decoder = codecs.getincrementaldecoder("utf-8")()  # a chunk can end part way through a character
     used: str | None = None  # what the call used, as far as it has been read. None while the answer is being read
     started = timed_out = False
@@ -560,23 +397,150 @@ async def run_answer(system: str, user: str) -> AsyncGenerator[str | Usage, None
         if process.returncode is None:
             process.terminate()  # uv passes this on to the script
             await process.wait()
-    if timed_out:
-        if not started:
-            yield UNKNOWN
-        raise AnswerError("Claude took too long. Try again.")
-    if process.returncode == tidy.NO_KEY:
-        raise AnswerError('Claude needs a sign-in or an API key. Follow step 5 in SETUP.md, then start live.py again.')
-    if process.returncode == tidy.OFFLINE:
-        raise AnswerError("Could not reach Claude. Check your internet connection, then try again.")
-    if process.returncode == tidy.REFUSED:
-        raise AnswerError("Claude would not answer this one. Look in the transcript instead.")
-    if process.returncode == tidy.TOO_LONG:
-        raise AnswerError("Claude's answer was cut short. Try again.")
-    if process.returncode:
+    if timed_out and not started:
+        yield UNKNOWN
+    if timed_out or process.returncode:
+        raise AnswerError(explain_failure(None if timed_out else process.returncode, model, tidying))
+
+
+def run_answer(system: str, user: str) -> AsyncGenerator[str | Usage, None]:
+    """Answer the user's question with the connected model. It yields as run_model does."""
+    return run_model(system, user, tidying=False)
+
+
+async def run_tidy(system: str, user: str) -> tuple[str, Usage | None]:
+    """Write a draft with the connected model. Returns the draft, and what the call used if known."""
+    answer, usage = "", None
+    try:
+        async for part in run_model(system, user, tidying=True):
+            if isinstance(part, Usage):
+                usage = part
+            else:
+                answer += part
+    except AnswerError as error:
+        raise tidy.TidyError(str(error), usage) from None  # a call that fails may still be billed
+    return answer, usage
+
+
+def read_reference(folder: Path) -> list[tuple[str, str]]:
+    """Return the name and text of each .md and .txt file in the reference folder. The folder is optional.
+
+    Raises AnswerError if a file is not plain text.
+    """
+    if not folder.is_dir():
+        return []
+    files = []
+    for path in sorted(folder.iterdir()):
+        if path.suffix.lower() in REFERENCE_TYPES and path.is_file():
+            try:
+                files.append((path.name, path.read_text().strip()))
+            except UnicodeDecodeError:
+                raise AnswerError(
+                    f"{folder.name}/{path.name} is not plain text. Save it as plain text or remove it, then press Ask again."
+                ) from None
+    return files
+
+
+def add_reference(prompt: str, files: list[tuple[str, str]]) -> str:
+    """Return the system message: the prompt, then the name and text of each piece of reference material.
+
+    It stays the same between calls, so it can be cached. Raises AnswerError if there is too much text.
+    """
+    material = "\n\n".join(f"## {name}\n\n{text}" for name, text in files)
+    if len(material) > REFERENCE_MAX:
         raise AnswerError(
-            'Claude stopped early. If you have not set it up, follow step 5 in SETUP.md. '
-            "The terminal running live.py shows the error."
+            "The reference files hold too much text for a quick answer. Keep them under about 60,000 words in total, "
+            "then press Ask again."
         )
+    return f"{prompt}\n\nReference material:\n\n{material}" if material else prompt
+
+
+def build_question_prompt(question: str, transcript: str, notes: str, files: list[tuple[str, str]]) -> tuple[str, str]:
+    """Return the system and user messages that ask the user's own question. Raises AnswerError."""
+    system = add_reference(QUESTION_PROMPT, files)
+    return system, f"Transcript:\n{transcript}\n\nMy notes:\n{notes or 'None'}\n\nMy question:\n{question}"
+
+
+def read_chosen(sent: dict) -> list[tuple[str, str]]:
+    """Return the name and text of the file chosen on the page, if any. Raises an error if the page's message is malformed."""
+    chosen = sent.get("file")
+    # The name goes in the prompt and the record, so it must be one line
+    return [(" ".join(Path(chosen["name"]).name.split()), chosen["text"].strip())] if chosen else []
+
+
+def estimate_cost(usage: Usage) -> float | None:
+    """Return what the known tokens of one call cost in US dollars, or None if its model is not in PRICES."""
+    prices = PRICES.get(usage.model or "")
+    if prices is None:
+        return None
+    counts = (usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.output_tokens)
+    return sum((count or 0) * price for count, price in zip(counts, prices, strict=True)) / 1_000_000
+
+
+def format_cost(usage: Usage, sign: str = "") -> str:
+    """Return the estimated cost of one call in US dollars, with the sign before the number.
+
+    It is "unknown" for a model that is not in PRICES, and "at least" the rest if the output is not known.
+    """
+    cost = estimate_cost(usage)
+    if cost is None:
+        return "unknown"
+    return f"{'at least ' if usage.output_tokens is None else ''}{sign}{cost:.6f}"
+
+
+def format_total(usages: Sequence[Usage]) -> str:
+    """Return the estimated cost of several calls, such as "$0.019".
+
+    It starts "at least" if any call is not fully known, and is "unknown" if no call has a known cost.
+    """
+    costs = [estimate_cost(usage) for usage in usages]
+    if costs and all(cost is None for cost in costs):
+        return "unknown"
+    known = None not in costs and all(usage.output_tokens is not None for usage in usages)
+    return f"{'' if known else 'at least '}${sum(cost or 0 for cost in costs):.3f}"
+
+
+def format_usage(usage: Usage) -> str:
+    """Return the model, tokens and estimated cost of one call, as lines of a model record."""
+    cost = f"Estimated cost: {format_cost(usage, '$')}"
+    if usage.model is None:
+        return f"Tokens: usage unknown\n{cost}"
+    if usage.input_tokens is None:  # a model server need not say
+        return f"Model: {usage.model}\nTokens: usage unknown\n{cost}"
+    output = "output unknown" if usage.output_tokens is None else f"{usage.output_tokens} output"
+    return (
+        f"Model: {usage.model}\nTokens: {usage.input_tokens} input, {usage.cache_creation_input_tokens} cache write, "
+        f"{usage.cache_read_input_tokens} cache read, {output}\n{cost}"
+    )
+
+
+def log_usage(path: Path, name: str, call: str, usage: Usage) -> None:
+    """Add a row to the log of every call to a model: the session, the kind of call, and what it used and cost.
+
+    If the row cannot be written, the terminal says why. The user still gets their answer.
+    """
+    row = io.StringIO()
+    cells = [f"{datetime.now():%Y-%m-%d %H:%M:%S}", name, call, *asdict(usage).values(), format_cost(usage)]
+    csv.writer(row, lineterminator="\n").writerow("unknown" if cell is None else cell for cell in cells)
+    try:
+        text = path.read_text() if path.exists() else ""
+        if text and not text.endswith("\n"):  # the user may have edited it
+            text += "\n"
+        save(path, (text or USAGE_HEADER) + row.getvalue())
+    except (OSError, UnicodeError) as error:
+        print(f"Could not add a row to {path.name}: {error}", file=sys.stderr, flush=True)
+
+
+def sent_files(files: list[tuple[str, str]]) -> dict[str, str]:
+    """Return a header that tells the page which files were sent. JSON keeps any name within plain ASCII."""
+    return {"X-Files": json.dumps([name for name, _ in files])}
+
+
+def format_answer(heading: str, question: str, text: str, files: list[str], usage: Usage) -> str:
+    """Return one answer as an entry of a model record. The files are the names of the reference material sent."""
+    lines = f"Reference: {', '.join(files) or 'none'}\n{format_usage(usage)}"
+    parts = [f"## {heading}", f"Question: {question}", text.strip(), lines]
+    return "\n\n".join(part for part in parts if part)
 
 
 def sentences(words: list[dict]) -> list[Segment]:
@@ -659,11 +623,12 @@ def packages_ready(script: str) -> bool:
 
 
 def check_setup() -> tuple[str, bool]:
-    """Return a report on steps 1 to 5 in SETUP.md, and whether step 1, the only one needed, is done.
+    """Return a report on steps 1 to 4 in SETUP.md, and whether step 1, the only one needed, is done.
 
     Each step is a line that says done, or what is still to do. It only reports. It loads no model and installs
-    nothing. It does not check that a sign-in or key for Claude still works, because that needs a call to Anthropic.
+    nothing. It does not check that the model answers, because that can be billed.
     """
+    model = tidy.chosen_model()
     download = "run `uvx --from huggingface_hub hf download {}`"
     steps = [
         (
@@ -676,17 +641,10 @@ def check_setup() -> tuple[str, bool]:
         ("Label speakers", [(speaker_model_ready(), "follow step 2 in SETUP.md")]),
         ("Record an app", [((CALL_AUDIO_APP / "Contents" / "MacOS" / "CallAudio").exists(), "run `./call_audio/build.sh`")]),
         (
-            "Local tidy",
+            "Connect a model",
             [
-                (packages_ready("tidy.py"), "run `uv sync --script tidy.py`"),
-                (all(model_ready(tidy.MODEL_ID, file) for file in tidy.MODEL_FILES), download.format(tidy.MODEL_ID)),
-            ],
-        ),
-        (
-            "Claude tidy and questions",
-            [
-                (packages_ready("claude.py"), "run `uv sync --script claude.py`"),
-                (tidy.has_credentials(), "sign in or add a key, as step 5 in SETUP.md says"),
+                (model is not None, "add a key, or the address and name of a model, as step 4 in SETUP.md says"),
+                (not model or model.script != "claude.py" or packages_ready("claude.py"), "run `uv sync --script claude.py`"),
             ],
         ),
     ]
@@ -696,7 +654,7 @@ def check_setup() -> tuple[str, bool]:
         state = f"not done. Still to do: {todo}." if todo else "done"
         lines.append(f"{number}. {title}: {state}")
     lines.append(f"Language: {os.environ.get('TRANSCRIBE_LANGUAGE') or LANGUAGE}")
-    lines.append(f"Claude model: {tidy.claude_model()}")
+    lines.append(f"Model: {model.name}, through {model.place}" if model else "Model: none")
     return "\n".join(lines), all(done for done, _ in steps[0][1])
 
 
@@ -726,7 +684,7 @@ def session_name(request: Request) -> str:
 
 def create_app(
     transcribe: TranscribeAny,
-    writers: dict[str, Generate],
+    write: Generate,
     transcribe_file: TranscribeFile,
     folder: Path,
     ask: Ask,
@@ -735,32 +693,32 @@ def create_app(
 ) -> Starlette:
     """Build the web app. Transcripts, notes, drafts and audio are saved in the folder.
 
-    The writers are the models that can write a draft, by their names in tidy.WRITERS. Ask answers the user's own question
+    Write makes a draft with the connected model. Ask answers the user's own question
     about a session, using any files in the reference folder. Reveal shows a saved file to the user.
     """
-    tidying = asyncio.Lock()  # two Gemmas at once could fill the Mac's memory
+    tidying = asyncio.Lock()  # one at a time, so a second press cannot start another draft
     uploading = asyncio.Lock()  # each file loads its own copy of the model
     places = itertools.count()
-    usage_log = folder / "claude-usage.csv"
-    written: dict[str, list[tuple[int, str]]] = {}  # the entries added to each Claude record, with their places
-    spent: dict[str, list[Usage]] = {}  # what each session's calls to Claude used, since live.py started
+    usage_log = folder / "model-usage.csv"
+    written: dict[str, list[tuple[int, str]]] = {}  # the entries added to each model record, with their places
+    spent: dict[str, list[Usage]] = {}  # what each session's calls used, since live.py started
 
     def spend(name: str, call: str, usage: Usage) -> None:
-        """Count a call to Claude towards its session's cost, and add it to the usage log."""
+        """Count a call to the model towards its session's cost, and add it to the usage log."""
         spent.setdefault(name, []).append(usage)
         log_usage(usage_log, name, call, usage)
 
     def reserve(name: str) -> Callable[[str], None]:
-        """Keep the next place in a session's Claude record. Returns a function that writes an entry there.
+        """Keep the next place in a session's model record. Returns a function that writes an entry there.
 
         An answer is written when it ends, which can be after a later one has ended.
         """
-        path, place = folder / f"{name}-claude.md", next(places)
+        path, place = folder / f"{name}-model.md", next(places)
 
         def write(entry: str) -> None:
             # Read the file each time, so changes the user made to it are kept
             started = datetime.strptime(name, "%Y-%m-%d-%H%M%S")
-            text = path.read_text().strip() if path.exists() else f"# Claude record, {tidy.format_date(started)}"
+            text = path.read_text().strip() if path.exists() else f"# Model record, {tidy.format_date(started)}"
             entries = written.setdefault(name, [])
             later = [text.index(other) for at, other in entries if at > place and other in text]
             cut = min(later, default=len(text))
@@ -788,13 +746,15 @@ def create_app(
         """Say whether files can have their speakers labelled."""
         return JSONResponse(speaker_model_ready())
 
-    def claude(request: Request) -> JSONResponse:
-        """Say whether Claude has a sign-in or a key, so the page can turn its controls off until it has."""
-        return JSONResponse(tidy.has_credentials())
+    def model(request: Request) -> JSONResponse:
+        """Send the connected model's name and who the text is sent to, or null. The page turns its controls off until there is one."""
+        chosen = tidy.chosen_model()
+        return JSONResponse(asdict(chosen) if chosen else None)
 
     def cost(request: Request) -> JSONResponse:
-        """Send the estimated cost of a session's calls to Claude so far, Claude tidy included."""
-        return JSONResponse(format_total(spent.get(session_name(request), [])))
+        """Send the estimated cost of a session's calls so far, or null for a model server, whose prices are not known."""
+        name, chosen = session_name(request), tidy.chosen_model()
+        return JSONResponse(None if chosen and chosen.script != "claude.py" else format_total(spent.get(name, [])))
 
     def show(request: Request) -> Response:
         """Show a session's transcript or draft in Finder."""
@@ -922,9 +882,6 @@ def create_app(
     async def draft(request: Request) -> Response:
         """Turn the notes in the request and the saved transcript into a draft, and save it."""
         name = session_name(request)
-        writer = request.query_params.get("writer", "gemma")
-        if writer not in writers:
-            raise HTTPException(400)
         transcript, path = folder / f"{name}.md", folder / f"{name}-tidy.md"
         rough = (await request.body()).decode()
         if not transcript.exists():
@@ -935,24 +892,25 @@ def create_app(
 
         def record(usage: Usage | None) -> None:
             if usage:
-                spend(name, "Claude tidy", usage)
-                reserve(name)(f"## Claude tidy, {tidy.format_date(datetime.now())}\n\n{format_usage(usage)}")
+                spend(name, "Tidy up", usage)
+                reserve(name)(f"## Tidy up, {tidy.format_date(datetime.now())}\n\n{format_usage(usage)}")
 
         try:
             async with tidying:
-                answer, usage = await writers[writer](*tidy.build_prompt(lines, rough))
+                answer, usage = await write(*tidy.build_prompt(lines, rough))
             record(usage)  # before the answer is read, so a draft that cannot be used still shows what it cost
             result = tidy.read_answer(answer, lines)
         except tidy.TidyError as error:
             record(error.usage)
             return PlainTextResponse(str(error), 500)
-        markdown = tidy.format_draft(result, lines, started, tidy.WRITERS[writer])
+        writer = usage.model if usage and usage.model else "The model"
+        markdown = tidy.format_draft(result, lines, started, writer)
         save(path, markdown)
         return JSONResponse(
             {
                 **asdict(result),
                 "title": tidy.format_date(started),
-                "writer": tidy.WRITERS[writer],
+                "writer": writer,
                 "paragraphs": [asdict(Paragraph(line.speaker, line.start, line.start, line.text, "")) for line in paragraphs],
                 "sentences": [{"start": line.start, "paragraph": line.paragraph} for line in lines],
                 "markdown": markdown,
@@ -961,10 +919,10 @@ def create_app(
         )
 
     async def answer(request: Request) -> Response:
-        """Answer the user's own question about a session. Streams the answer, and adds it to the session's Claude record.
+        """Answer the user's own question about a session. Streams the answer, and adds it to the session's model record.
 
         The request holds the question, the transcript, the user's notes, and the name and text of any file chosen on the
-        page. That file is sent to Claude with the reference folder's files, and is never saved.
+        page. That file is sent with the reference folder's files, and is never saved.
         """
         name = session_name(request)
         try:
@@ -976,7 +934,7 @@ def create_app(
         if not question:
             raise HTTPException(400)
         if files and Path(files[0][0]).suffix.lower() not in REFERENCE_TYPES:
-            return PlainTextResponse("Choose a .md or .txt file for Claude to read.", 415)
+            return PlainTextResponse("Choose a .md or .txt file.", 415)
         if not transcript:
             return PlainTextResponse("There are no words in the transcript to ask about. Start a new session.", 400)
         heading = f"Ask, {tidy.format_date(datetime.now())}"
@@ -993,7 +951,7 @@ def create_app(
                 else:
                     first = part
                     break
-            problem = "" if first else "Claude gave no answer. Press Ask again."
+            problem = "" if first else "The model gave no answer. Press Ask again."
         except AnswerError as error:
             problem = str(error)
         if problem:
@@ -1006,7 +964,7 @@ def create_app(
             nonlocal usage
             words = [first]
             try:
-                async with contextlib.aclosing(parts):  # stops Claude if the page stops listening
+                async with contextlib.aclosing(parts):  # stops the model if the page stops listening
                     yield first
                     try:
                         async for part in parts:
@@ -1017,7 +975,7 @@ def create_app(
                                 yield part
                     except AnswerError as error:
                         # The status has gone, so the reason follows the words so far. The mark tells the page it
-                        # failed, so the question goes back in the box. Claude's words never hold it
+                        # failed, so the question goes back in the box. The model's words never hold it
                         yield f"{tidy.USAGE_MARK}\n\n{error}"
             finally:
                 # Also reached when the page stops listening, so an answer cut short is still recorded
@@ -1120,7 +1078,7 @@ def create_app(
             Route("/apple-touch-icon.png", icon),
             Route("/apps", apps),
             Route("/speakers", speakers),
-            Route("/claude", claude),
+            Route("/model", model),
             Route("/cost", cost, methods=["POST"]),  # a GET from our own page has no origin to check
             Route("/reveal", show, methods=["POST"]),
             Route("/file", upload, methods=["POST"]),
@@ -1146,7 +1104,7 @@ def main() -> None:
     print("Loading the model...", flush=True)
     app = create_app(
         load_transcriber(),
-        {"gemma": run_gemma, "claude": run_claude},
+        run_tidy,
         run_transcribe,
         HERE / "transcripts",
         run_answer,

@@ -1,31 +1,18 @@
-# /// script
-# requires-python = ">=3.11"
-# dependencies = ["mlx-lm==0.32.2"]
-# ///
-"""Turn rough notes and a transcript into a draft, using Gemma on this Mac.
+"""Build the prompt for a tidy draft, and read what the model wrote back.
 
-live.py runs this file as a separate process, so Gemma's memory is freed when it ends. It reads the
-system and user messages as JSON and prints Gemma's answer. claude.py does the same with Claude, over the internet.
-
-It also holds the small checks that live.py shares with the scripts it runs, because it imports nothing heavy.
+It also holds the small checks that live.py shares with the scripts that call a model, because it imports nothing heavy.
 """
 
-import json
 import os
 import re
-import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-MODEL_ID = "lmstudio-community/gemma-4-E4B-it-MLX-4bit"
-# Gemma's weights. A download that stopped early lacks one of them
-MODEL_FILES = ("model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors")
-MAX_TOKENS = 4096  # the answer to a 24-minute call is about 400
-MODEL_MISSING, TOO_LONG = 3, 4  # exit codes
-NO_KEY, OFFLINE, REFUSED = 5, 6, 7  # exit codes from claude.py
-USAGE_MARK = "\x1e"  # claude.py prints this on each side of what the call used, as JSON, to keep it apart from the answer
-WRITERS = {"gemma": "Gemma", "claude": "Claude"}  # who can write a draft, and the name the draft gives
+# Exit codes from claude.py and model_server.py
+MODEL_MISSING, TOO_LONG, NO_KEY, OFFLINE, REFUSED, REJECTED = 3, 4, 5, 6, 7, 8
+USAGE_MARK = "\x1e"  # the scripts print this on each side of what the call used, as JSON, to keep it apart from the answer
 CONTEXT = re.compile(r"context\s*:\s*", re.IGNORECASE)  # starts a line of notes that says what the session is
 SENTENCE_END = re.compile(r"(?:(?<=[.?!])|(?<=[.?!][\"')”’]))\s+")  # the space after a sentence
 LEAD = 1  # seconds. A sentence's time is an estimate, as often late as early, so play from a little before it
@@ -82,9 +69,10 @@ MICROPHONE_PROMPT = PROMPT.format(
 
 @dataclass(frozen=True)
 class Usage:
-    """What one call to Claude used. Each kind of token has its own price.
+    """What one call to a model used. Each kind of token has its own price.
 
-    The output is None if the call was cut short. All of it is None if Claude had not started to reply.
+    The output is None if the call was cut short. All of it is None if the model had not started to reply.
+    A model server may not say what it used. Then only the model is known.
     """
 
     model: str | None
@@ -95,7 +83,7 @@ class Usage:
 
 
 class TidyError(Exception):
-    """Tidying failed. The message tells the user what to do. The usage is what a failed call to Claude used, if known."""
+    """Tidying failed. The message tells the user what to do. The usage is what a failed call used, if known."""
 
     def __init__(self, message: str, usage: Usage | None = None) -> None:
         super().__init__(message)
@@ -154,6 +142,31 @@ def claude_model() -> str:
     return os.environ.get("TRANSCRIBE_CLAUDE_MODEL") or "claude-opus-5-5"
 
 
+@dataclass(frozen=True)
+class Model:
+    """The model that tidies up and answers questions, the script that calls it, and who the text is sent to."""
+
+    name: str
+    script: str
+    place: str
+
+
+def chosen_model() -> Model | None:
+    """Return the model the user has connected, or None. It does not check that the model answers.
+
+    A model server comes before Claude. If only part of its address and name is set, this returns None and never Claude,
+    so text meant for a model on this Mac is not sent to Anthropic.
+    """
+    address, name = os.environ.get("TRANSCRIBE_MODEL_URL"), os.environ.get("TRANSCRIBE_MODEL")
+    if address or name:
+        parts = urlsplit(address or "")
+        if not name or parts.scheme not in {"http", "https"} or not parts.hostname:
+            return None
+        here = parts.hostname in {"localhost", "127.0.0.1", "::1"}
+        return Model(name, "model_server.py", "a model server on this Mac" if here else parts.hostname)
+    return Model(claude_model(), "claude.py", "Anthropic") if has_credentials() else None
+
+
 def language_error(language: str, problem: object, fix: str) -> str:
     """Return what to tell someone whose language code the speech model refused.
 
@@ -208,7 +221,7 @@ def split_sentences(paragraphs: list[Line]) -> list[Line]:
 
 
 def build_prompt(lines: list[Line], notes: str) -> tuple[str, str]:
-    """Return the system and user messages. Lines are numbered, because Gemma mixes up numbers and times."""
+    """Return the system and user messages. Lines are numbered, because a small model mixes up numbers and times."""
     speakers = {line.speaker for line in lines} - {""}
     written = [note.strip() for note in notes.splitlines() if note.strip()]
     context = [note[match.end() :] for note in written if (match := CONTEXT.match(note)) and note[match.end() :]]
@@ -227,7 +240,7 @@ def build_prompt(lines: list[Line], notes: str) -> tuple[str, str]:
         )
     else:
         request = "Choose the topics yourself, in the order they came up."
-    # Without a reminder this late, Gemma wrote no TODOs for an hour-long call
+    # Without a reminder this late, a small model (Gemma 4 E4B) wrote no TODOs for an hour-long call
     if "You" in speakers and speakers - {"You", "Them"}:
         system, todo = LABELLED_CALL_PROMPT, '"- TODO You: ..." or "- TODO Speaker 1: ..."'
     elif speakers & {"You", "Them"}:
@@ -267,6 +280,8 @@ def read_answer(answer: str, lines: list[Line]) -> Draft:
         row = row.strip()
         if row.startswith("#"):
             topics.append(Topic(row.lstrip("# "), []))
+        elif topics and re.match(r"(?:[-*]\s+)?SUMMARY:", row):
+            continue  # a small model can add one to each topic, and it cites no line
         elif row and topics:
             topics[-1].points.append(read_point(re.sub(r"^[-*]\s+", "", row), lines))
         elif row:
@@ -289,33 +304,3 @@ def format_draft(draft: Draft, lines: list[Line], started: datetime, writer: str
             rows.append(f"- {box}{name}{point.text}{time}{mark}")
         parts += [f"## {topic.title}", "\n".join(rows)]
     return "\n\n".join(part for part in parts if part) + "\n"
-
-
-def main() -> None:
-    """Read the messages from stdin and print Gemma's answer. Never uses the network."""
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    from huggingface_hub import snapshot_download
-    from huggingface_hub.errors import LocalEntryNotFoundError
-    from mlx_lm import load, stream_generate
-    from mlx_lm.sample_utils import make_sampler
-
-    system, user = json.load(sys.stdin)
-    try:
-        path = snapshot_download(MODEL_ID)
-    except LocalEntryNotFoundError:
-        sys.exit(MODEL_MISSING)
-    model, tokenizer = load(path)
-    prompt = tokenizer.apply_chat_template(
-        [{"role": "system", "content": system}, {"role": "user", "content": user}],
-        add_generation_prompt=True,
-        enable_thinking=False,
-    )
-    sampler = make_sampler(temp=0)
-    for part in stream_generate(model, tokenizer, prompt, max_tokens=MAX_TOKENS, sampler=sampler):
-        print(part.text, end="")
-    if part.finish_reason == "length":
-        sys.exit(TOO_LONG)
-
-
-if __name__ == "__main__":
-    main()

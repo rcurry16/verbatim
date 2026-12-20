@@ -1,4 +1,4 @@
-"""Tests for tidy.py. They use an answer Gemma gave to test_data/tidy-call.txt, and never load Gemma."""
+"""Tests for tidy.py. They use an answer Gemma gave to test_data/tidy-call.txt, and never call a model."""
 
 import re
 from datetime import datetime
@@ -57,7 +57,7 @@ def test_a_call_is_sent_as_the_prompt_that_was_tested_with_a_reminder():
 
 
 @pytest.mark.parametrize("rough", ["", " \n\n"])
-def test_with_no_notes_gemma_picks_the_topics(rough):
+def test_with_no_notes_the_model_picks_the_topics(rough):
     _, user = tidy.build_prompt(LINES[:1], rough)
     assert user == (
         "Transcript:\n[1] You: Hey, thanks for making time. How was the drive back?\n\n"
@@ -233,6 +233,15 @@ def test_jobs_from_a_microphone_session_have_no_names():
     ]
 
 
+def test_a_summary_under_a_topic_is_left_out():
+    draft = tidy.read_answer("SUMMARY: Fine.\n# Sam\n- Sam rang. [1]\nSUMMARY: A call.\n- SUMMARY: Again.\n# Room\n- It is free. [2]", LINES)
+    assert draft.summary == "Fine."
+    assert [(topic.title, [point.text for point in topic.points]) for topic in draft.topics] == [
+        ("Sam", ["Sam rang."]),
+        ("Room", ["It is free."]),
+    ]
+
+
 @pytest.mark.parametrize("answer", ["", "SUMMARY: Nothing happened.", "I can't help with that.", "# Topic"])
 def test_an_answer_with_no_points_is_refused(answer):
     with pytest.raises(tidy.TidyError, match="no notes"):
@@ -287,6 +296,36 @@ def test_the_claude_model_is_the_one_set_or_opus(monkeypatch, setting, model):
     if setting is not None:
         monkeypatch.setenv("TRANSCRIBE_CLAUDE_MODEL", setting)
     assert tidy.claude_model() == model
+
+
+LOCAL = "a model server on this Mac"
+
+
+@pytest.mark.parametrize(
+    ("address", "name", "claude", "chosen"),
+    [
+        (None, None, False, None),
+        ("", "", True, ("claude-opus-5-5", "claude.py", "Anthropic")),
+        ("http://localhost:8000/v1", "small", True, ("small", "model_server.py", LOCAL)),
+        ("http://127.0.0.1:1234/v1", "small", False, ("small", "model_server.py", LOCAL)),
+        ("http://[::1]:1234/v1", "small", False, ("small", "model_server.py", LOCAL)),
+        ("https://api.example.com/v1", "big", False, ("big", "model_server.py", "api.example.com")),
+        ("http://localhost.example.com/v1", "big", False, ("big", "model_server.py", "localhost.example.com")),
+        # Part of a model server is set. Claude is never used instead
+        ("http://localhost:8000/v1", None, True, None),
+        (None, "small", True, None),
+        ("localhost:8000/v1", "small", True, None),
+        ("file:///etc/hosts", "small", True, None),
+    ],
+)
+def test_the_connected_model_is_the_server_named_or_claude_and_never_a_guess(monkeypatch, address, name, claude, chosen):
+    monkeypatch.delenv("TRANSCRIBE_CLAUDE_MODEL", raising=False)
+    for setting, value in (("TRANSCRIBE_MODEL_URL", address), ("TRANSCRIBE_MODEL", name)):
+        monkeypatch.delenv(setting, raising=False)
+        if value is not None:
+            monkeypatch.setenv(setting, value)
+    monkeypatch.setattr(tidy, "has_credentials", lambda: claude)
+    assert tidy.chosen_model() == (chosen and tidy.Model(*chosen))
 
 
 def test_a_wrong_language_names_the_code_the_codes_that_work_and_the_setting():

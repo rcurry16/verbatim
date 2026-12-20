@@ -1,15 +1,16 @@
 # Verbatim
 
-Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then it turns both into a tidy draft. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
+Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then a model you choose can turn both into a tidy draft. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
 
 - `live.py` transcribes your microphone, a call, or any app's sound as it plays. It can also transcribe a file you pick in the page.
-- Local tidy turns your notes and the transcript into a draft with Gemma, a model that runs on your Mac.
 - `transcribe.py` transcribes a recording from the terminal. It can add times and speaker labels.
 
-Two optional features use Claude, through the Anthropic API. They work only after a session ends. They send text when you press their button, and never the audio:
+Two optional features need a model that you connect. It can be a model on your own Mac, such as one in oMLX, LM Studio or Ollama, or an online one such as Claude. They work only after a session ends, and send text when you press their button, never the audio:
 
-- Claude tidy writes the same kind of draft. It sends the transcript and your notes.
+- Tidy up turns your notes and the transcript into a draft. It sends both to the model.
 - The question box answers your questions about a session. It sends the transcript, your notes and any reference files you add.
+
+Verbatim comes with no model for these. Without one, everything else works.
 
 ![The page during a call, in dark mode. Rough notes are on the left. The transcript is on the right, with each paragraph labelled You or Them.](docs/screenshot.png)
 
@@ -45,11 +46,11 @@ Each session is saved in `transcripts/`, named by date and time:
 - the text as a `.md` file
 - any notes as a `-notes.md` file
 - any draft from Tidy up as a `-tidy.md` file
-- any answers from Claude, and the tokens and estimated cost of each call, as a `-claude.md` file
+- any answers to your questions, and what each call to the model used, as a `-model.md` file
 - the transcript as it was before "Label speakers", as a `-before-labels.md` file
 - the audio as `.wav` files, about 115 MB an hour for each side
 
-`transcripts/claude-usage.csv` lists every call to Claude, from all sessions. See [What Claude costs](#what-claude-costs).
+`transcripts/model-usage.csv` lists every call to a model, from all sessions. See [What a model costs](#what-a-model-costs).
 
 When a session ends, the page says where the transcript is saved. Press "Show in Finder" beside it to open the folder with the file selected. The same button shows after a file is transcribed and after a tidy.
 
@@ -79,34 +80,35 @@ If several people speak in the app, press "Label speakers" above the transcript 
 
 ### Ask a question about a session
 
-When a session or a File transcript ends, the From Claude panel shows beside the transcript. If you folded it away earlier, press « to open it. Type a question in the box at the top and press Enter. Shift+Enter adds a line. Claude's answer appears under the box as it is written.
+When a session or a File transcript ends, the Questions panel shows beside the transcript. If you folded it away earlier, press « to open it. Type a question in the box at the top and press Enter. Shift+Enter adds a line. The answer appears under the box as it is written.
 
 What it needs and sends:
 
-- It uses Claude Opus 5.5, through Anthropic's API. To use another model, see [Change the settings](#change-the-settings). It needs step 5 in [SETUP.md](SETUP.md). Until Claude has a sign-in or a key, "Ask", "Add file" and "Claude tidy" are greyed out, and the page says why.
-- Each question sends the transcript on the page, your notes, the files in `reference/` and any file you added. They go to Anthropic. The audio is never sent.
+- It uses the model you connected in step 4 of [SETUP.md](SETUP.md). Until there is one, "Tidy up", "Ask" and "Add file" are greyed out, and the page says why.
+- Each question sends the transcript on the page, your notes, the files in `reference/` and any file you added. The page names the model and says where they go. The audio is never sent.
 - The panel is hidden while a session records, and nothing is sent then.
 
 To answer from your own files:
 
-- Make a folder called `reference/` beside `live.py` and put `.md` or `.txt` files in it. Claude reads them with every question. Git ignores it.
+- Make a folder called `reference/` beside `live.py` and put `.md` or `.txt` files in it. The model reads them with every question. Git ignores it.
 - To add a file for one meeting, press "Add file" under the box and choose a `.md` or `.txt` file. Its name then shows there, with a × to remove it. The file is sent with each question. It is not saved, and it goes when you reload the page.
-- Keep the folder and the added file under about 60,000 words in total.
+- Keep the folder and the added file under about 60,000 words in total. Many models on a Mac take far less.
 
 How it answers:
 
-- Claude can use general knowledge. It is told to say when an answer does not come from the transcript, your notes or your files. It has no web search. It can be wrong, so check anything that matters.
-- Claude keeps each answer under about 400 words, and is told to say what it left out. Ask a narrower question for more detail.
-- In a File or Me transcript, Claude cannot tell which voice is yours. Say so in your question, such as "I am Speaker 1".
-- Each question stands alone. Claude does not see your earlier questions or its answers.
+- How good an answer is depends on the model. Any model can be wrong or make things up, and small ones do it more. Check anything that matters.
+- The model can use general knowledge. It is told to say when an answer does not come from the transcript, your notes or your files.
+- It is told to keep each answer under about 400 words, and to say what it left out. Ask a narrower question for more detail.
+- In a File or Me transcript, the model cannot tell which voice is yours. Say so in your question, such as "I am Speaker 1".
+- Each question stands alone. The model does not see your earlier questions or its answers.
 - If an answer fails, your question goes back in the box so you can send it again. If you have typed another by then, the first stays in its item in the panel.
 
 The panel:
 
 - It holds every answer, newest at the top, with the question, the time you asked and the files sent. You can ask another question before the last one is answered.
-- Items stay until the next session starts or you reload the page. The page does not load them again, but `transcripts/NAME-claude.md` keeps every answer. Each entry has the question, the answer, the names of the files sent, the model, the tokens used and the estimated cost.
-- It shows the estimated cost of the session so far, Claude tidy included. See [What Claude costs](#what-claude-costs). The count starts again if you restart `live.py`.
-- Press » beside "From Claude" to fold the panel away, and « to open it again.
+- Items stay until the next session starts or you reload the page. The page does not load them again, but `transcripts/NAME-model.md` keeps every answer. Each entry has the question, the answer, the names of the files sent, the model and what the call used.
+- With Claude, it shows the estimated cost of the session so far, Tidy up included. The count starts again if you restart `live.py`.
+- Press » beside "Questions" to fold the panel away, and « to open it again.
 
 ### Transcribe a file in the page
 
@@ -121,10 +123,7 @@ Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and 
 
 ### Tidy up your notes
 
-After a session, press "Local tidy" or "Claude tidy". A model turns your notes and the transcript into a draft. Each needs its own step in [SETUP.md](SETUP.md).
-
-- Local tidy uses Gemma, on your Mac. Nothing is sent anywhere.
-- Claude tidy uses Claude Opus 5.5, through Anthropic's API. To use another model, see [Change the settings](#change-the-settings). It sends the transcript and your notes, but never the audio.
+After a session, press "Tidy up". The model you connected turns your notes and the transcript into a draft. It needs step 4 in [SETUP.md](SETUP.md). The page says which model is used and where the text goes.
 
 How the draft works:
 
@@ -132,9 +131,10 @@ How the draft works:
 - Lines that start with `Context:` are background. They don't become topics.
 - Click the time on a point to hear where it was said. "Check who" means someone else said it. "No source" means the model gave no valid line.
 - Each point links to one sentence. The transcript saves times only for paragraphs, so a sentence's time is an estimate, usually within 2 seconds. It plays from a second early to make up for this.
-- Both models can miss things or get them wrong. Gemma does so more in long calls. Check the draft before you share it.
+- Any model can miss things or get them wrong. Small models do so more in long calls. Check the draft before you share it.
+- The draft has a set layout, which a small model may not follow. If a draft comes back empty or muddled, try another model.
 - The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change.
-- If Claude declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so, and you can use Local tidy instead.
+- If you use Claude and it declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so.
 
 Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
 
@@ -156,16 +156,17 @@ With `--speakers`, the plain transcript appears first, then the labelled one. On
 
 `transcribe.py` turns off pyannote's usage reporting.
 
-## What Claude costs
+## What a model costs
 
-Each Claude tidy and each question adds one row to `transcripts/claude-usage.csv`. Open it in Numbers or Excel to add up what you have used. Local tidy is free, so it adds no row.
+Each draft and each question adds one row to `transcripts/model-usage.csv`. Open it in Numbers or Excel.
 
 A row has the time, the session, the kind of call, the model, the four token counts and the estimated cost in US dollars. It never holds words from your transcript, notes, questions or answers.
 
+- Verbatim knows prices for Claude only. For any other model the cost says "unknown". A model on your own Mac costs nothing to use. For an online one, look at your account with that service.
 - The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `live.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
 - The four kinds of token (input, cache write, cache read and output) have different prices. If a price changes, use the token counts and [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) to work out the cost again.
 - "at least" means the call was cut short, by starting a new session, closing the page or a time limit. Anthropic still bills it, but the output tokens are unknown, so the cost leaves them out.
-- "unknown" means the model has no price in `PRICES`, or the call was stopped before Claude started to reply.
+- "unknown" for a Claude call means the model has no price in `PRICES`, or the call was stopped before Claude started to reply.
 - A sum in Numbers or Excel skips the rows that say "at least" or "unknown", because they are words. The true total is higher.
 - If Claude declines and another model answers, the row covers the model that answered. Anthropic sometimes bills the first model as well.
 
@@ -173,14 +174,15 @@ A row has the time, the session, the kind of call, the model, the four token cou
 
 Put these in a file called `.env` in this folder, one to a line. Git ignores the file, so updates never overwrite your settings. Start `live.py` again after a change.
 
-`.env.example` lists every setting, each switched off with a `#`. If you have no `.env` yet, run `cp -n .env.example .env`, then remove the `# ` from the lines you want. Turn on the key line only if you use an API key, and put your own key in it. The `-n` stops it replacing a `.env` you already have. If you have one, copy the lines you want into it instead.
+`.env.example` lists every setting, each switched off with a `#`. If you have no `.env` yet, run `cp -n .env.example .env`, then remove the `# ` from the lines you want. For a key, put your own in place of the example. The `-n` stops it replacing a `.env` you already have. If you have one, copy the lines you want into it instead.
 
 - `TRANSCRIBE_LANGUAGE=fr` sets the language. Without it, the language is English (`en`). The model knows `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi` and `zh`. With any other code, `live.py` and `transcribe.py` stop and list the codes that work.
-- `TRANSCRIBE_CLAUDE_MODEL=claude-sonnet-5-5` sets the model for Claude tidy and your questions. Without it, they use Claude Opus 5.5.
+- `TRANSCRIBE_MODEL_URL` and `TRANSCRIBE_MODEL` connect a model server, and `TRANSCRIBE_MODEL_KEY` is its key if it needs one. See step 4 in [SETUP.md](SETUP.md).
+- `ANTHROPIC_API_KEY` connects Claude. `TRANSCRIBE_CLAUDE_MODEL=claude-sonnet-5-5` sets which Claude model. Without it, it is Claude Opus 5.5.
 
 In the terminal, `transcribe.py` does not read `.env`. Add `--language fr` instead.
 
-To see the language and the Claude model in use, run `uv run live.py --check`. It also lists which set-up steps are done.
+To see the language and the model in use, run `uv run live.py --check`. It also lists which set-up steps are done.
 
 The rest are in the code:
 

@@ -24,7 +24,7 @@ from starlette.websockets import WebSocketDisconnect
 import live
 import tidy
 from live_session import FRAME, SAMPLE_RATE, LiveTrack, Segment, Word, group_paragraphs, split_after
-from tidy import MODEL_MISSING, NO_KEY, OFFLINE, REFUSED, TOO_LONG, TidyError
+from tidy import MODEL_MISSING, NO_KEY, OFFLINE, REFUSED, REJECTED, TOO_LONG, TidyError
 
 WORD = 8000  # samples from the start of one word to the next
 LIVE = f"ws://localhost:{live.PORT}/live"
@@ -55,14 +55,6 @@ def fake_transcribe(audio, timestamps, clean=False):
     return " ".join(word.text for word in words), words if timestamps else []
 
 
-async def fake_generate(system, user):
-    """Answer with the rough notes it was sent, or fail if the transcript says to."""
-    if "fail" in user:
-        raise TidyError("Gemma is not ready.")
-    notes = user.partition("Rough notes:\n1. ")[2].partition("\n")[0]
-    return f"SUMMARY: Fine.\n# Room\n- TODO You: {notes} [2]", None
-
-
 USAGE = live.Usage("claude-opus-5-5", 1204, 20, 5300, 164)
 TOKENS = (
     "Model: claude-opus-5-5\nTokens: 1204 input, 20 cache write, 5300 cache read, 164 output\nEstimated cost: $0.009256"
@@ -75,14 +67,14 @@ STARTED_TOKENS = (
 UNKNOWN_TOKENS = "Tokens: usage unknown\nEstimated cost: unknown"
 
 
-async def fake_claude(system, user):
-    """Answer as fake_generate does, with a summary that says it came from Claude, and what it used."""
+async def fake_write(system, user):
+    """Write a draft with the rough notes it was sent, and say what it used. Fail if the notes say to."""
+    if "fail" in user:
+        raise TidyError("The model is not ready.")
     if "refuse" in user:
         raise TidyError("Claude would not tidy this transcript.", USAGE)
-    return (await fake_generate(system, user))[0].replace("Fine.", "Fine, from Claude."), USAGE
-
-
-WRITERS = {"gemma": fake_generate, "claude": fake_claude}
+    notes = user.partition("Rough notes:\n1. ")[2].partition("\n")[0]
+    return f"SUMMARY: Fine.\n# Room\n- TODO You: {notes} [2]", USAGE
 
 
 async def fake_answer(system, user):
@@ -257,6 +249,21 @@ def test_level_is_the_loudest_sound_since_it_was_last_read(tmp_path):
     stream.stop()
 
 
+@pytest.fixture(autouse=True)
+def claude_connected(monkeypatch):
+    """Connect Claude with a made-up key, whatever is set on the Mac that runs the tests."""
+    for name in ("TRANSCRIBE_MODEL_URL", "TRANSCRIBE_MODEL", "TRANSCRIBE_MODEL_KEY", "TRANSCRIBE_CLAUDE_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+
+
+@pytest.fixture
+def local_model(monkeypatch):
+    """Connect a model server on this Mac."""
+    monkeypatch.setenv("TRANSCRIBE_MODEL_URL", "http://localhost:9/v1")
+    monkeypatch.setenv("TRANSCRIBE_MODEL", "small-model")
+
+
 @pytest.fixture
 def shown():
     """Return the files the app was asked to show in Finder. The tests never open Finder."""
@@ -266,7 +273,7 @@ def shown():
 @pytest.fixture
 def client(tmp_path, shown):
     app = live.create_app(
-        fake_transcribe, WRITERS, fake_transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference", shown.append
+        fake_transcribe, fake_write, fake_transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference", shown.append
     )
     with TestClient(app, base_url=live.ORIGIN) as client:
         yield client
@@ -379,7 +386,7 @@ def test_a_session_drops_filler_words_only_if_asked(tmp_path, fake_app, query, c
         asked.add(clean)
         return fake_transcribe(audio, timestamps)
 
-    app = live.create_app(transcribe, WRITERS, fake_transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
+    app = live.create_app(transcribe, fake_write, fake_transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
     with TestClient(app, base_url=live.ORIGIN) as client:
         run_session(client, query, mic=speech(0, 4))
     assert asked == {clean}
@@ -484,24 +491,24 @@ def test_notes_cannot_be_written_outside_the_folder(client, transcripts, tmp_pat
 TRANSCRIPT = "# Transcript, 7 December 2026, 20:53\n\n[00:00:01] Them: The library is free.\n\n[00:00:09] Them: I'll ring.\n"
 
 
-def post_tidy(client, notes, name=NAME, headers=None, writer="gemma"):
+def post_tidy(client, notes, name=NAME, headers=None):
     """Ask for a draft as the page does."""
     headers = {"origin": live.ORIGIN} if headers is None else headers
-    return client.post("/tidy", params={"name": name, "writer": writer}, content=notes.encode(), headers=headers)
+    return client.post("/tidy", params={"name": name}, content=notes.encode(), headers=headers)
 
 
-def test_a_draft_is_returned_and_saved_beside_the_notes_and_transcript(client, transcripts):
+def test_a_draft_is_returned_and_saved_beside_the_notes_and_transcript(client, transcripts, clock):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
     put_notes(client, "Ring the café")
     response = post_tidy(client, "Ring the café")
     text = (
-        "# 7 December 2026, 20:53\n\nDraft by Gemma. Check it against the transcript.\n\nFine.\n\n"
+        "# 7 December 2026, 20:53\n\nDraft by claude-opus-5-5. Check it against the transcript.\n\nFine.\n\n"
         "## Room\n\n- [ ] You: Ring the café [00:00:09] (Check who)\n"
     )
     point = {"text": "Ring the café", "line": 1, "job": True, "who": "You", "mark": "Check who"}
     assert response.json() == {
         "title": "7 December 2026, 20:53",
-        "writer": "Gemma",
+        "writer": "claude-opus-5-5",
         "summary": "Fine.",
         "topics": [{"title": "Room", "points": [point]}],
         "paragraphs": [
@@ -516,6 +523,8 @@ def test_a_draft_is_returned_and_saved_beside_the_notes_and_transcript(client, t
         f"{NAME}.md": TRANSCRIPT,
         f"{NAME}-notes.md": "Ring the café",
         f"{NAME}-tidy.md": text,
+        f"{NAME}-model.md": f"{RECORD_HEAD}## Tidy up, 7 December 2026, 21:05\n\n{TOKENS}\n",
+        "model-usage.csv": LOG_HEAD + log_row("Tidy up"),
     }
 
 
@@ -534,35 +543,12 @@ def test_a_point_links_to_its_sentence_inside_a_paragraph(client, transcripts):
     assert "- [ ] You: Ring [00:00:06] (Check who)\n" in draft["markdown"]
 
 
-def test_claude_writes_the_draft_when_it_is_picked(client, transcripts):
-    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    response = post_tidy(client, "Ring the café", writer="claude")
-    assert (response.json()["writer"], response.json()["summary"]) == ("Claude", "Fine, from Claude.")
-    assert (transcripts / f"{NAME}-tidy.md").read_text().startswith(
-        "# 7 December 2026, 20:53\n\nDraft by Claude. Check it against the transcript.\n\nFine, from Claude.\n\n"
-    )
-
-
-def test_a_draft_with_no_writer_named_is_written_by_gemma(client, transcripts):
-    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    response = client.post("/tidy", params={"name": NAME}, content=b"room", headers={"origin": live.ORIGIN})
-    assert response.json()["writer"] == "Gemma"
-
-
-@pytest.mark.parametrize("writer", ["", "openai", "Claude"])
-def test_an_unknown_writer_is_refused(client, transcripts, tmp_path, writer):
-    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    before = sorted(tmp_path.rglob("*"))
-    assert post_tidy(client, "notes", writer=writer).status_code == 400
-    assert sorted(tmp_path.rglob("*")) == before
-
-
 def test_a_failed_draft_says_what_to_do_and_keeps_the_last_one(client, transcripts):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
     post_tidy(client, "first")
     saved = (transcripts / f"{NAME}-tidy.md").read_text()
     response = post_tidy(client, "fail")
-    assert (response.status_code, response.text) == (500, "Gemma is not ready.")
+    assert (response.status_code, response.text) == (500, "The model is not ready.")
     assert (transcripts / f"{NAME}-tidy.md").read_text() == saved
 
 
@@ -592,7 +578,7 @@ def test_only_our_page_can_tidy_and_only_in_the_folder(client, transcripts, tmp_
 
 @pytest.fixture
 def fake_uv(tmp_path, monkeypatch):
-    """Return a function that replaces uv, and so Gemma, with a shell script."""
+    """Return a function that replaces uv, and so the model, with a shell script."""
 
     def install(script):
         path = tmp_path / "bin" / "uv"
@@ -604,32 +590,12 @@ def fake_uv(tmp_path, monkeypatch):
     return install
 
 
-def test_gemma_is_sent_the_messages_and_its_answer_is_returned(fake_uv):
-    fake_uv("cat")
-    answer, usage = asyncio.run(live.run_gemma("system", "café"))
-    assert (json.loads(answer), usage) == (["system", "café"], None)
-
-
-@pytest.mark.parametrize(
-    ("script", "message"),
-    [
-        (f"exit {MODEL_MISSING}", "hf download lmstudio-community/gemma"),
-        (f"exit {TOO_LONG}", "Change your notes"),
-        ("exit 1", 'repeat step 4 in SETUP.md'),
-    ],
-)
-def test_a_missing_or_failed_gemma_is_explained(fake_uv, script, message):
-    fake_uv(f"echo '# Half an answer'; {script}")
-    with pytest.raises(TidyError, match=message):
-        asyncio.run(live.run_gemma("system", "user"))
-
-
-@pytest.mark.parametrize(("run", "message"), [(live.run_gemma, "Gemma took too long"), (live.run_claude, "Claude took too long")])
-def test_the_model_is_stopped_if_it_takes_too_long(fake_uv, tmp_path, monkeypatch, run, message):
+@pytest.mark.parametrize("run", ["tidy", "answer"])
+def test_the_model_is_stopped_if_it_takes_too_long(fake_uv, tmp_path, monkeypatch, run):
     fake_uv(f"trap 'echo stopped > {tmp_path}/log; exit' TERM; while :; do sleep 0.05; done")
-    monkeypatch.setattr(live, "TIDY_TIMEOUT", 1)
-    with pytest.raises(TidyError, match=message):
-        asyncio.run(run("system", "user"))
+    monkeypatch.setattr(live, "MODEL_TIMEOUT", 1)
+    with pytest.raises((TidyError, live.AnswerError), match="claude-opus-5-5 took too long. Try again."):
+        asyncio.run(live.run_tidy("system", "user")) if run == "tidy" else read_answer()
     assert (tmp_path / "log").read_text() == "stopped\n"
 
 
@@ -649,7 +615,7 @@ def test_the_env_file_is_read_and_passed_to_claude_py(fake_uv, tmp_path, monkeyp
         "from the terminal",
     ]
     fake_uv('echo "$ANTHROPIC_API_KEY"')
-    assert asyncio.run(live.run_claude("system", "user")) == ("sk-ant-test=1\n", None)
+    assert asyncio.run(live.run_tidy("system", "user")) == ("sk-ant-test=1\n", None)
 
 
 def test_a_missing_env_file_changes_nothing(tmp_path):
@@ -658,27 +624,80 @@ def test_a_missing_env_file_changes_nothing(tmp_path):
     assert dict(os.environ) == before
 
 
-def test_claude_py_is_sent_the_messages_and_its_answer_is_returned(fake_uv, tmp_path):
+@pytest.mark.parametrize("local", [False, True])
+def test_the_connected_model_is_sent_the_messages_and_its_answer_is_returned(fake_uv, tmp_path, request, local):
+    if local:
+        request.getfixturevalue("local_model")
     fake_uv(f'echo "$@" > {tmp_path}/args; cat')
-    answer, usage = asyncio.run(live.run_claude("system", "café"))
+    script = str(live.HERE / ("model_server.py" if local else "claude.py"))
+    answer, usage = asyncio.run(live.run_tidy("system", "café"))
     assert (json.loads(answer), usage) == (["system", "café"], None)
-    assert (tmp_path / "args").read_text().split() == ["run", "--offline", "--quiet", "--script", str(live.HERE / "claude.py")]
+    assert (tmp_path / "args").read_text().split() == ["run", "--offline", "--quiet", "--script", script]
+    assert json.loads("".join(read_answer())) == ["system", "café"]
+    assert (tmp_path / "args").read_text().split() == ["run", "--offline", "--quiet", "--script", script, "--answer"]
+
+
+def test_nothing_is_run_when_no_model_is_connected(fake_uv, tmp_path, monkeypatch):
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    fake_uv(f"touch {tmp_path}/ran")
+    message = "No model is connected. Follow step 4 in SETUP.md, then start live.py again."
+    with pytest.raises(TidyError) as tidying:
+        asyncio.run(live.run_tidy("system", "user"))
+    with pytest.raises(live.AnswerError) as asking:
+        read_answer()
+    assert (str(tidying.value), str(asking.value)) == (message, message)
+    assert not (tmp_path / "ran").exists()
+
+
+STOPPED = "stopped early. Check step 4 in SETUP.md, then try again. The terminal running live.py shows the error."
 
 
 @pytest.mark.parametrize(
-    ("script", "message"),
+    ("code", "message"),
     [
-        (f"exit {NO_KEY}", "Claude needs a sign-in or an API key. Follow step 5 in SETUP.md"),
-        (f"exit {OFFLINE}", "Could not reach Claude"),
-        (f"exit {REFUSED}", "Press Local tidy instead"),
-        (f"exit {TOO_LONG}", "Claude wrote too much"),
-        ("exit 1", "Claude stopped early"),
+        (NO_KEY, "Claude needs a sign-in or an API key. Follow step 4 in SETUP.md, then start live.py again."),
+        (OFFLINE, "Could not reach Claude. Check your internet connection, then try again."),
+        (REFUSED, "claude-opus-5-5 would not tidy this transcript. Look in the transcript instead."),
+        (TOO_LONG, "claude-opus-5-5 wrote too much and was stopped. Change your notes, then try again."),
+        (1, f"claude-opus-5-5 {STOPPED}"),
     ],
 )
-def test_a_failed_claude_is_explained(fake_uv, script, message):
-    fake_uv(f"echo '# Half an answer'; {script}")
-    with pytest.raises(TidyError, match=message):
-        asyncio.run(live.run_claude("system", "user"))
+def test_a_draft_claude_cannot_write_is_explained(fake_uv, code, message):
+    fake_uv(f"echo '# Half an answer'; exit {code}")
+    with pytest.raises(TidyError) as error:
+        asyncio.run(live.run_tidy("system", "user"))
+    assert str(error.value) == message
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (NO_KEY, "The model server did not accept the key. Check TRANSCRIBE_MODEL_KEY in .env, then start live.py again."),
+        (OFFLINE, "Could not reach the model server. Check that it is running, and that TRANSCRIBE_MODEL_URL in .env is right."),
+        (
+            MODEL_MISSING,
+            (
+                'The model server has no model called "small-model", or its address is wrong. Check TRANSCRIBE_MODEL and '
+                "TRANSCRIBE_MODEL_URL in .env, then start live.py again. The address usually ends in /v1."
+            ),
+        ),
+        (
+            REJECTED,
+            (
+                "The model server could not do this. It may be short of memory, or the text may be too long for the model. "
+                "The terminal running live.py shows what it said."
+            ),
+        ),
+        (REFUSED, "small-model would not answer this one. Look in the transcript instead."),
+        (TOO_LONG, "The answer was cut short. Try again."),
+        (1, f"small-model {STOPPED}"),
+    ],
+)
+def test_a_question_a_model_server_cannot_answer_is_explained(fake_uv, local_model, code, message):
+    fake_uv(f"exit {code}")
+    with pytest.raises(live.AnswerError) as error:
+        read_answer()
+    assert str(error.value) == message
 
 
 QUESTION = "What did they say about the rate?"
@@ -707,7 +726,7 @@ def test_an_answer_uses_the_text_files_in_the_reference_folder(client, tmp_path)
 
 @pytest.mark.parametrize(
     ("question", "message"),
-    [("no key", "Claude needs a sign-in."), ("silent", "Claude gave no answer. Press Ask again.")],
+    [("no key", "Claude needs a sign-in."), ("silent", "The model gave no answer. Press Ask again.")],
 )
 def test_an_answer_that_fails_before_it_starts_says_what_to_do(client, question, message):
     response = post_question(client, question)
@@ -726,7 +745,7 @@ def clock(monkeypatch):
     monkeypatch.setattr(live, "datetime", Clock)
 
 
-RECORD_HEAD = "# Claude record, 7 December 2026, 20:53\n\n"
+RECORD_HEAD = "# Model record, 7 December 2026, 20:53\n\n"
 ASKED = "Ask, 7 December 2026, 21:05"
 LOG_HEAD = (
     "Time,Session,Call,Model,Input tokens,Cache write tokens,Cache read tokens,Output tokens,Estimated cost (USD)\n"
@@ -739,7 +758,7 @@ def log_row(call, used="claude-opus-5-5,1204,20,5300,164,0.009256"):
 
 
 def answer_app(tmp_path, answer):
-    return live.create_app(fake_transcribe, WRITERS, fake_transcribe_file, tmp_path / "transcripts", answer, tmp_path / "reference")
+    return live.create_app(fake_transcribe, fake_write, fake_transcribe_file, tmp_path / "transcripts", answer, tmp_path / "reference")
 
 
 def answer_client(tmp_path, *parts):
@@ -758,7 +777,7 @@ def answer_client(tmp_path, *parts):
 def test_an_answer_that_fails_part_way_is_recorded_with_its_words_so_far(tmp_path, clock, usage, tokens):
     client = answer_client(tmp_path, "It is", *usage, live.AnswerError("Claude stopped early."))
     assert post_question(client).text == f"It is{tidy.USAGE_MARK}\n\nClaude stopped early."
-    assert (tmp_path / "transcripts" / f"{NAME}-claude.md").read_text() == (
+    assert (tmp_path / "transcripts" / f"{NAME}-model.md").read_text() == (
         f"{RECORD_HEAD}## {ASKED}\n\nQuestion: {QUESTION}\n\nIt is\n\nReference: none\n{tokens}\n"
     )
 
@@ -766,27 +785,27 @@ def test_an_answer_that_fails_part_way_is_recorded_with_its_words_so_far(tmp_pat
 @pytest.mark.parametrize("parts", [(live.AnswerError("Claude needs a sign-in."),), ()])
 def test_an_answer_that_never_starts_is_not_recorded(tmp_path, parts):
     assert post_question(answer_client(tmp_path, *parts)).status_code == 500
-    assert not list(tmp_path.rglob("*-claude.md"))
+    assert not list(tmp_path.rglob("*-model.md"))
 
 
 @pytest.mark.parametrize(
     ("error", "message"),
     [
-        ((), "Claude gave no answer. Press Ask again."),
+        ((), "The model gave no answer. Press Ask again."),
         ((live.AnswerError("Claude would not answer this one."),), "Claude would not answer this one."),
     ],
 )
 def test_an_answer_with_no_words_says_why_and_is_recorded_if_it_was_billed(tmp_path, clock, error, message):
     response = post_question(answer_client(tmp_path, USAGE, *error))
     assert (response.status_code, response.text) == (500, message)
-    assert (tmp_path / "transcripts" / f"{NAME}-claude.md").read_text() == (
+    assert (tmp_path / "transcripts" / f"{NAME}-model.md").read_text() == (
         f"{RECORD_HEAD}## {ASKED}\n\nQuestion: {QUESTION}\n\n{message}\n\nReference: none\n{TOKENS}\n"
     )
 
 
 def test_changes_made_to_a_record_are_kept(tmp_path, clock):
     client = answer_client(tmp_path, "Yes.", USAGE)
-    record = tmp_path / "transcripts" / f"{NAME}-claude.md"
+    record = tmp_path / "transcripts" / f"{NAME}-model.md"
     post_question(client)
     record.write_text("# My own notes\n")
     post_question(client)
@@ -850,7 +869,7 @@ def held_app(tmp_path, gates, asked, slow=False):
 
 
 def test_answers_are_recorded_in_the_order_they_were_asked_for(tmp_path, clock):
-    record = tmp_path / "transcripts" / f"{NAME}-claude.md"
+    record = tmp_path / "transcripts" / f"{NAME}-model.md"
     second = f"## {ASKED}\n\nQuestion: second\n\nsecond? Yes.\n\nReference: none\n{TOKENS}\n"
 
     async def run():
@@ -881,36 +900,27 @@ def test_an_answer_the_page_stops_reading_is_recorded_with_its_words_so_far(tmp_
             stop.set()
 
     asyncio.run(run())
-    assert (tmp_path / "transcripts" / f"{NAME}-claude.md").read_text() == (
+    assert (tmp_path / "transcripts" / f"{NAME}-model.md").read_text() == (
         f"{RECORD_HEAD}## {ASKED}\n\nQuestion: first\n\nfirst?\n\nReference: none\n{UNKNOWN_TOKENS}\n"
     )
 
 
-def test_claude_tidy_is_recorded_with_its_tokens_and_local_tidy_is_not(client, transcripts, clock):
-    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    record = transcripts / f"{NAME}-claude.md"
-    assert post_tidy(client, "Ring").status_code == 200
-    assert not record.exists()
-    assert post_tidy(client, "Ring", writer="claude").status_code == 200
-    assert record.read_text() == f"{RECORD_HEAD}## Claude tidy, 7 December 2026, 21:05\n\n{TOKENS}\n"
-
-
 def test_a_claude_tidy_that_fails_is_recorded_if_it_was_billed(client, transcripts, clock):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    response = post_tidy(client, "refuse", writer="claude")
+    response = post_tidy(client, "refuse")
     assert (response.status_code, response.text) == (500, "Claude would not tidy this transcript.")
-    assert (transcripts / f"{NAME}-claude.md").read_text() == (
-        f"{RECORD_HEAD}## Claude tidy, 7 December 2026, 21:05\n\n{TOKENS}\n"
+    assert (transcripts / f"{NAME}-model.md").read_text() == (
+        f"{RECORD_HEAD}## Tidy up, 7 December 2026, 21:05\n\n{TOKENS}\n"
     )
 
 
 def test_a_record_from_before_live_py_was_started_again_is_kept(client, transcripts, clock):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
     earlier = f"{RECORD_HEAD}## Ask, 7 December 2026, 21:00\n\nQuestion: {QUESTION}\n\nYes.\n\nReference: none\n{TOKENS}\n"
-    (transcripts / f"{NAME}-claude.md").write_text(earlier)
-    post_tidy(client, "Ring", writer="claude")
-    assert (transcripts / f"{NAME}-claude.md").read_text() == (
-        f"{earlier}\n## Claude tidy, 7 December 2026, 21:05\n\n{TOKENS}\n"
+    (transcripts / f"{NAME}-model.md").write_text(earlier)
+    post_tidy(client, "Ring")
+    assert (transcripts / f"{NAME}-model.md").read_text() == (
+        f"{earlier}\n## Tidy up, 7 December 2026, 21:05\n\n{TOKENS}\n"
     )
 
 
@@ -935,25 +945,23 @@ def test_the_cost_of_a_call_comes_from_the_price_of_each_kind_of_token(model, co
 )
 def test_a_call_is_logged_with_its_tokens_and_its_cost(tmp_path, clock, usage, used):
     post_question(answer_client(tmp_path, "Yes.", usage))
-    assert (tmp_path / "transcripts" / "claude-usage.csv").read_text() == LOG_HEAD + log_row("Ask", used)
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row("Ask", used)
 
 
 def test_a_record_shows_an_unknown_cost_for_a_model_with_no_price(tmp_path, clock):
     post_question(answer_client(tmp_path, "Yes.", replace(USAGE, model="claude-test")))
-    assert (tmp_path / "transcripts" / f"{NAME}-claude.md").read_text().endswith(
+    assert (tmp_path / "transcripts" / f"{NAME}-model.md").read_text().endswith(
         "Model: claude-test\nTokens: 1204 input, 20 cache write, 5300 cache read, 164 output\nEstimated cost: unknown\n"
     )
 
 
-def test_each_kind_of_claude_call_adds_one_row_and_local_tidy_adds_none(client, transcripts, clock):
+def test_each_call_adds_one_row(client, transcripts, clock):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    log = transcripts / "claude-usage.csv"
+    log = transcripts / "model-usage.csv"
     post_tidy(client, "Ring")
-    assert not log.exists()
-    post_tidy(client, "Ring", writer="claude")
-    post_tidy(client, "refuse", writer="claude")
+    post_tidy(client, "refuse")
     post_question(client)
-    assert log.read_text() == LOG_HEAD + "".join(log_row(call) for call in ("Claude tidy", "Claude tidy", "Ask"))
+    assert log.read_text() == LOG_HEAD + "".join(log_row(call) for call in ("Tidy up", "Tidy up", "Ask"))
 
 
 def test_a_claude_draft_that_cannot_be_used_is_logged_once(tmp_path, transcripts, clock):
@@ -962,10 +970,9 @@ def test_a_claude_draft_that_cannot_be_used_is_logged_once(tmp_path, transcripts
     async def write_nothing(system, user):
         return "", USAGE
 
-    writers = {"claude": write_nothing}
-    app = live.create_app(fake_transcribe, writers, fake_transcribe_file, transcripts, fake_answer, tmp_path / "reference")
-    assert post_tidy(TestClient(app, base_url=live.ORIGIN), "Ring", writer="claude").status_code == 500
-    assert (transcripts / "claude-usage.csv").read_text() == LOG_HEAD + log_row("Claude tidy")
+    app = live.create_app(fake_transcribe, write_nothing, fake_transcribe_file, transcripts, fake_answer, tmp_path / "reference")
+    assert post_tidy(TestClient(app, base_url=live.ORIGIN), "Ring").status_code == 500
+    assert (transcripts / "model-usage.csv").read_text() == LOG_HEAD + log_row("Tidy up")
 
 
 @pytest.mark.parametrize(
@@ -979,7 +986,7 @@ def test_an_answer_that_times_out_before_its_first_word_is_logged(tmp_path, cloc
     client = answer_client(tmp_path, known, live.AnswerError("Claude took too long. Try again."))
     response = post_question(client)
     assert (response.status_code, response.text) == (500, "Claude took too long. Try again.")
-    assert (tmp_path / "transcripts" / "claude-usage.csv").read_text() == LOG_HEAD + log_row("Ask", used)
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row("Ask", used)
 
 
 def test_an_answer_closed_before_its_first_word_is_logged(tmp_path, clock):
@@ -997,13 +1004,13 @@ def test_an_answer_closed_before_its_first_word_is_logged(tmp_path, clock):
             await press(answer_app(tmp_path, answer), "first", [], closed)
 
     asyncio.run(run())
-    assert (tmp_path / "transcripts" / "claude-usage.csv").read_text() == LOG_HEAD + log_row(
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row(
         "Ask", "claude-opus-5-5,1204,20,5300,unknown,at least 0.005976"
     )
 
 
 def test_rows_already_in_the_log_are_kept(tmp_path, clock):
-    log = tmp_path / "transcripts" / "claude-usage.csv"
+    log = tmp_path / "transcripts" / "model-usage.csv"
     log.parent.mkdir()
     log.write_text(f"{LOG_HEAD}An earlier row, with no line end")
     post_question(answer_client(tmp_path, "Yes.", USAGE))
@@ -1016,7 +1023,7 @@ def test_the_log_is_started_again_if_the_folder_has_been_moved_or_deleted(tmp_pa
     post_question(client)
     remove(tmp_path / "transcripts")
     post_question(client)
-    assert (tmp_path / "transcripts" / "claude-usage.csv").read_text() == LOG_HEAD + log_row("Ask")
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row("Ask")
 
 
 def test_two_answers_that_end_together_are_both_logged(tmp_path, clock):
@@ -1031,18 +1038,18 @@ def test_two_answers_that_end_together_are_both_logged(tmp_path, clock):
             gate.set()
 
     asyncio.run(run())
-    assert (tmp_path / "transcripts" / "claude-usage.csv").read_text() == LOG_HEAD + log_row("Ask") * 2
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row("Ask") * 2
 
 
 def test_an_answer_and_a_draft_still_arrive_if_the_log_cannot_be_written(client, transcripts, clock, capsys):
     (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
-    (transcripts / "claude-usage.csv").mkdir()
+    (transcripts / "model-usage.csv").mkdir()
     assert post_question(client).text.endswith(QUESTION)
-    assert post_tidy(client, "Ring", writer="claude").status_code == 200
+    assert post_tidy(client, "Ring").status_code == 200
     errors = capsys.readouterr().err.splitlines()
     assert len(errors) == 2
-    assert all(error.startswith("Could not add a row to claude-usage.csv: ") and "Is a directory" in error for error in errors)
-    assert (transcripts / f"{NAME}-claude.md").read_text().count(TOKENS) == 2
+    assert all(error.startswith("Could not add a row to model-usage.csv: ") and "Is a directory" in error for error in errors)
+    assert (transcripts / f"{NAME}-model.md").read_text().count(TOKENS) == 2
 
 
 def test_an_answer_uses_the_file_chosen_on_the_page_after_the_folder(client, tmp_path):
@@ -1053,7 +1060,7 @@ def test_an_answer_uses_the_file_chosen_on_the_page_after_the_folder(client, tmp
         f"{live.QUESTION_PROMPT}\n\nReference material:\n\n## rates.md\n\nThe day rate is 900.\n\n"
         "## My cv .TXT\n\nTen years of plumbing."
     )
-    assert "\nReference: rates.md, My cv .TXT\n" in (tmp_path / "transcripts" / f"{NAME}-claude.md").read_text()
+    assert "\nReference: rates.md, My cv .TXT\n" in (tmp_path / "transcripts" / f"{NAME}-model.md").read_text()
     assert not list(tmp_path.rglob("*cv*"))
 
 
@@ -1066,6 +1073,17 @@ def test_the_folder_and_the_chosen_file_share_one_limit(client, tmp_path):
     assert response.text == (
         "The reference files hold too much text for a quick answer. Keep them under about 60,000 words in total, "
         "then press Ask again."
+    )
+
+
+def test_a_model_server_that_does_not_say_what_it_used_is_recorded(tmp_path, clock):
+    post_question(answer_client(tmp_path, live.Usage("small-model", None, None, None, None), "Yes."))
+    assert (tmp_path / "transcripts" / f"{NAME}-model.md").read_text() == (
+        f"{RECORD_HEAD}## {ASKED}\n\nQuestion: {QUESTION}\n\nYes.\n\nReference: none\n"
+        "Model: small-model\nTokens: usage unknown\nEstimated cost: unknown\n"
+    )
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row(
+        "Ask", "small-model,unknown,unknown,unknown,unknown,unknown"
     )
 
 
@@ -1096,8 +1114,7 @@ def test_the_cost_of_a_session_counts_every_kind_of_call_and_no_other_session(tm
     post_question(client)
     post_question(client)
     for notes in ("ladder", "refuse"):
-        client.post("/tidy", params={"name": NAME, "writer": "claude"}, content=notes, headers={"origin": live.ORIGIN})
-    client.post("/tidy", params={"name": NAME, "writer": "gemma"}, content="ladder", headers={"origin": live.ORIGIN})
+        client.post("/tidy", params={"name": NAME}, content=notes, headers={"origin": live.ORIGIN})
     assert read_cost(client).json() == "$0.037"
     assert read_cost(client, "2026-12-08-090000").json() == "$0.000"
 
@@ -1117,7 +1134,7 @@ def test_the_cost_counts_a_failed_call_as_soon_as_its_reply_ends(tmp_path, parts
 
 
 def test_the_cost_is_counted_if_the_log_cannot_be_written(tmp_path):
-    (tmp_path / "transcripts" / "claude-usage.csv").mkdir(parents=True)
+    (tmp_path / "transcripts" / "model-usage.csv").mkdir(parents=True)
     client = answer_client(tmp_path, "Yes.", USAGE)
     post_question(client)
     assert read_cost(client).json() == "$0.009"
@@ -1126,6 +1143,11 @@ def test_the_cost_is_counted_if_the_log_cannot_be_written(tmp_path):
 @pytest.mark.parametrize("headers", [{}, {"origin": "https://example.com"}, {"origin": "null"}])
 def test_other_websites_cannot_read_the_cost(client, headers):
     assert read_cost(client, headers=headers).status_code == 403
+
+
+def test_no_cost_is_sent_for_a_model_server(client, local_model):
+    post_question(client)
+    assert read_cost(client).json() is None
 
 
 def test_the_cost_needs_the_name_of_a_session(client):
@@ -1229,37 +1251,22 @@ def test_a_question_is_recorded_with_its_answer_its_files_and_its_tokens(tmp_pat
     response = post_question(client, "What rate?\nAnd when?", file={"name": "cv.txt", "text": "Plumber."})
     assert response.text == "Question: is how they began.\nThe rate is 900."
     assert {path.name: path.read_text() for path in (tmp_path / "transcripts").iterdir()} == {
-        f"{NAME}-claude.md": (
+        f"{NAME}-model.md": (
             f"{RECORD_HEAD}## {ASKED}\n\nQuestion: What rate?\nAnd when?\n\n"
             f"Question: is how they began.\nThe rate is 900.\n\nReference: rates.md, cv.txt\n{TOKENS}\n"
         ),
-        "claude-usage.csv": LOG_HEAD + log_row("Ask"),
+        "model-usage.csv": LOG_HEAD + log_row("Ask"),
     }
 
 
-@pytest.mark.parametrize(
-    ("script", "message"),
-    [
-        (f"exit {NO_KEY}", "Claude needs a sign-in or an API key. Follow step 5 in SETUP.md, then start live.py again."),
-        (f"exit {OFFLINE}", "Could not reach Claude. Check your internet connection, then try again."),
-        (f"exit {REFUSED}", "Claude would not answer this one. Look in the transcript instead."),
-        (f"exit {TOO_LONG}", "Claude's answer was cut short. Try again."),
-        ("sleep 5", "Claude took too long. Try again."),
-        (
-            "exit 1",
-            (
-                "Claude stopped early. If you have not set it up, follow step 5 in SETUP.md. "
-                "The terminal running live.py shows the error."
-            ),
-        ),
-    ],
-)
-def test_a_question_claude_cannot_answer_says_what_to_do(fake_uv, tmp_path, monkeypatch, script, message):
-    fake_uv(script)
-    monkeypatch.setattr(live, "ANSWER_TIMEOUT", 1)
-    client = TestClient(answer_app(tmp_path, live.run_answer), base_url=live.ORIGIN)
-    response = post_question(client)
-    assert (response.status_code, response.text) == (500, message)
+def test_a_question_with_no_model_connected_says_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    response = post_question(TestClient(answer_app(tmp_path, live.run_answer), base_url=live.ORIGIN))
+    assert (response.status_code, response.text) == (
+        500,
+        "No model is connected. Follow step 4 in SETUP.md, then start live.py again.",
+    )
+    assert not list(tmp_path.iterdir())
 
 
 def test_a_question_needs_a_transcript(client, tmp_path):
@@ -1293,7 +1300,7 @@ def test_a_question_explains_reference_files_that_cannot_be_used(client, tmp_pat
 
 def test_a_question_with_a_chosen_file_that_is_not_text_is_refused(client, tmp_path):
     response = post_question(client, file={"name": "cv.pdf", "text": "%PDF"})
-    assert (response.status_code, response.text) == (415, "Choose a .md or .txt file for Claude to read.")
+    assert (response.status_code, response.text) == (415, "Choose a .md or .txt file.")
     assert not list(tmp_path.iterdir())
 
 
@@ -1318,41 +1325,9 @@ def read_answer():
     return asyncio.run(read())
 
 
-def test_claude_py_is_asked_for_an_answer_with_the_messages(fake_uv, tmp_path):
-    fake_uv(f'echo "$@" > {tmp_path}/args; cat')
-    assert json.loads("".join(read_answer())) == ["system", "café"]
-    assert (tmp_path / "args").read_text().split() == [
-        *("run", "--offline", "--quiet", "--script", str(live.HERE / "claude.py"), "--answer")
-    ]
-
-
 def test_an_answer_is_passed_on_as_it_is_written(fake_uv):
     fake_uv("cat > /dev/null; echo One.; sleep 0.5; echo Two.")
     assert read_answer() == ["One.\n", "Two.\n"]
-
-
-@pytest.mark.parametrize(
-    ("script", "message"),
-    [
-        (f"exit {NO_KEY}", "Claude needs a sign-in or an API key. Follow step 5 in SETUP.md"),
-        (f"exit {OFFLINE}", "Could not reach Claude"),
-        (f"exit {REFUSED}", "Claude would not answer this one"),
-        (f"exit {TOO_LONG}", "Claude's answer was cut short"),
-        ("exit 1", "Claude stopped early"),
-    ],
-)
-def test_a_failed_answer_is_explained(fake_uv, script, message):
-    fake_uv(script)
-    with pytest.raises(live.AnswerError, match=message):
-        read_answer()
-
-
-def test_an_answer_is_stopped_if_it_takes_too_long(fake_uv, tmp_path, monkeypatch):
-    fake_uv(f"trap 'echo stopped > {tmp_path}/log; exit' TERM; while :; do sleep 0.05; done")
-    monkeypatch.setattr(live, "ANSWER_TIMEOUT", 1)
-    with pytest.raises(live.AnswerError, match="Claude took too long"):
-        read_answer()
-    assert (tmp_path / "log").read_text() == "stopped\n"
 
 
 def test_claude_is_stopped_if_the_page_stops_listening(fake_uv, tmp_path):
@@ -1390,11 +1365,11 @@ def test_what_an_answer_used_so_far_comes_before_its_words(fake_uv, started, use
 @pytest.mark.parametrize("has_started", [True, False])
 def test_an_answer_that_takes_too_long_says_what_is_known_of_its_use(fake_uv, started, monkeypatch, has_started):
     fake_uv(f"cat > /dev/null; {started if has_started else ':'}; while :; do sleep 0.05; done")
-    monkeypatch.setattr(live, "ANSWER_TIMEOUT", 1)
+    monkeypatch.setattr(live, "MODEL_TIMEOUT", 1)
 
     async def read():
         parts = []
-        with pytest.raises(live.AnswerError, match="Claude took too long"):
+        with pytest.raises(live.AnswerError, match="claude-opus-5-5 took too long"):
             async for part in live.run_answer("system", "user"):
                 parts.append(part)
         return parts
@@ -1405,16 +1380,16 @@ def test_an_answer_that_takes_too_long_says_what_is_known_of_its_use(fake_uv, st
 @pytest.mark.parametrize("has_started", [True, False])
 def test_a_claude_tidy_that_takes_too_long_says_what_is_known_of_its_use(fake_uv, started, monkeypatch, has_started):
     fake_uv(f"cat > /dev/null; {started if has_started else ':'}; while :; do sleep 0.05; done")
-    monkeypatch.setattr(live, "TIDY_TIMEOUT", 1)
-    with pytest.raises(TidyError, match="Claude took too long") as error:
-        asyncio.run(live.run_claude("system", "user"))
+    monkeypatch.setattr(live, "MODEL_TIMEOUT", 1)
+    with pytest.raises(TidyError, match="claude-opus-5-5 took too long") as error:
+        asyncio.run(live.run_tidy("system", "user"))
     assert error.value.usage == (STARTED if has_started else live.UNKNOWN)
 
 
 def test_a_claude_tidy_that_stops_early_says_what_it_used_so_far(fake_uv, started):
     fake_uv(f"cat > /dev/null; {started}; exit 1")
-    with pytest.raises(TidyError, match="Claude stopped early") as error:
-        asyncio.run(live.run_claude("system", "user"))
+    with pytest.raises(TidyError, match="claude-opus-5-5 stopped early") as error:
+        asyncio.run(live.run_tidy("system", "user"))
     assert error.value.usage == STARTED
 
 
@@ -1428,7 +1403,7 @@ def test_an_answer_that_is_cut_short_still_says_what_it_used(fake_uv, used):
 
     async def read():
         parts = []
-        with pytest.raises(live.AnswerError, match="Claude's answer was cut short"):
+        with pytest.raises(live.AnswerError, match="The answer was cut short"):
             async for part in live.run_answer("system", "user"):
                 parts.append(part)
         return parts
@@ -1440,13 +1415,13 @@ def test_an_answer_that_is_cut_short_still_says_what_it_used(fake_uv, used):
 def test_a_claude_tidy_that_is_refused_or_cut_short_still_says_what_it_used(fake_uv, used, code):
     fake_uv(f"cat > /dev/null; {used}; exit {code}")
     with pytest.raises(TidyError) as error:
-        asyncio.run(live.run_claude("system", "user"))
+        asyncio.run(live.run_tidy("system", "user"))
     assert error.value.usage == USAGE
 
 
 def test_what_claude_tidy_used_is_returned_with_its_answer(fake_uv, started, used):
     fake_uv(f"cat > /dev/null; {started}; {used}")
-    assert asyncio.run(live.run_claude("system", "user")) == ("Two.", USAGE)
+    assert asyncio.run(live.run_tidy("system", "user")) == ("Two.", USAGE)
 
 
 MESSAGE_START = {
@@ -1539,6 +1514,132 @@ def test_claude_py_caches_the_system_message_of_a_question(run_claude_py):
     assert request["output_config"] == {"effort": "low"}
 
 
+@pytest.fixture
+def run_model_server_py(monkeypatch):
+    """Return a function that runs the real model_server.py against a stand-in for a model server.
+
+    Each reply is a status and a body. A body that is a list is streamed, one chunk to an item.
+    """
+    servers = []
+
+    def run(*replies, key=""):
+        replies = iter(replies)
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                sent = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                run.requests.append((self.path, self.headers["authorization"], sent))
+                status, body = next(replies)
+                self.send_response(status)
+                self.end_headers()
+                chunks = [body] if isinstance(body, str) else [f"data: {json.dumps(chunk)}\n\n" for chunk in body] + ["data: [DONE]\n\n"]
+                self.wfile.write("".join(chunks).encode())
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+        servers.append(server)
+        threading.Thread(target=server.serve_forever).start()
+        monkeypatch.setenv("TRANSCRIBE_MODEL_URL", f"http://127.0.0.1:{server.server_port}/v1/")
+        monkeypatch.setenv("TRANSCRIBE_MODEL", "small-model")
+        monkeypatch.setenv("TRANSCRIBE_MODEL_KEY", key)
+        return ask_model_server_py()
+
+    run.requests = []  # the path, the key and the body of each request
+    yield run
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def ask_model_server_py():
+    command = [sys.executable, str(live.HERE / "model_server.py")]
+    return subprocess.run(command, input=json.dumps(["system", "café"]), capture_output=True, text=True, timeout=30, check=False)
+
+
+def says(*texts, finish="stop", usage=True):
+    """Return the chunks of a reply, as servers with an OpenAI-style API send them."""
+    chunks = [{"choices": [{"delta": {"content": text}, "finish_reason": None}]} for text in texts]
+    chunks.append({"choices": [{"delta": {}, "finish_reason": finish}]})
+    return [*chunks, {"choices": [], "usage": {"prompt_tokens": 1204, "completion_tokens": 164}}] if usage else chunks
+
+
+def marked(*counts):
+    return f"{tidy.USAGE_MARK}{json.dumps(asdict(live.Usage('small-model', *counts)))}{tidy.USAGE_MARK}"
+
+
+NOT_KNOWN, KNOWN = marked(None, None, None, None), marked(1204, 0, 0, 164)
+
+
+def test_model_server_py_asks_the_model_named_and_prints_its_words_and_what_it_used(run_model_server_py):
+    done = run_model_server_py((200, says("Two", f" wo{tidy.USAGE_MARK}rds.")), key="secret")
+    assert (done.returncode, done.stdout, done.stderr) == (0, f"{NOT_KNOWN}Two words.{KNOWN}", "")
+    [(path, key, sent)] = run_model_server_py.requests
+    assert (path, key) == ("/v1/chat/completions", "Bearer secret")
+    assert sent == {
+        "model": "small-model",
+        "messages": [{"role": "system", "content": "system"}, {"role": "user", "content": "café"}],
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "max_tokens": 8000,
+    }
+
+
+def test_model_server_py_needs_no_key_and_no_report_of_what_was_used(run_model_server_py):
+    done = run_model_server_py((200, says("Yes.", usage=False)))
+    assert (done.returncode, done.stdout) == (0, f"{NOT_KNOWN}Yes.")
+    assert run_model_server_py.requests[0][1] is None
+
+
+@pytest.mark.parametrize(
+    ("texts", "shown"),
+    [
+        (("<th", "ink>\nLet me", " see.</thi", "nk>\n\n", "Two."), "Two."),
+        (("<think></think>Two.",), "Two."),
+        (("<think>Never ends",), ""),
+        (("<", "b> is a tag."), "<b> is a tag."),
+        (("<",), "<"),
+        (("Use <think> tags", "</think>."), "Use <think> tags</think>."),
+    ],
+)
+def test_model_server_py_leaves_out_a_models_thinking(run_model_server_py, texts, shown):
+    assert run_model_server_py((200, says(*texts))).stdout == f"{NOT_KNOWN}{shown}{KNOWN}"
+
+
+@pytest.mark.parametrize(
+    ("status", "code"), [(401, NO_KEY), (403, NO_KEY), (404, MODEL_MISSING), (400, REJECTED), (413, REJECTED), (500, REJECTED)]
+)
+def test_model_server_py_says_why_a_server_refused(run_model_server_py, status, code):
+    done = run_model_server_py((status, "the server's own words"))
+    assert (done.returncode, done.stdout) == (code, "")
+    assert done.stderr == f"The model server said {status}: the server's own words\n"
+
+
+def test_model_server_py_uses_the_other_name_for_the_limit_if_the_server_asks_for_it(run_model_server_py):
+    done = run_model_server_py((400, "Use 'max_completion_tokens' instead."), (200, says("Yes.")))
+    assert (done.returncode, done.stdout) == (0, f"{NOT_KNOWN}Yes.{KNOWN}")
+    first, second = (sent for _, _, sent in run_model_server_py.requests)
+    assert second == {**{name: value for name, value in first.items() if name != "max_tokens"}, "max_completion_tokens": 8000}
+
+
+@pytest.mark.parametrize(("finish", "code"), [("length", TOO_LONG), ("content_filter", REFUSED)])
+def test_model_server_py_says_when_an_answer_was_cut_short_or_refused(run_model_server_py, finish, code):
+    done = run_model_server_py((200, says("Two", finish=finish)))
+    assert (done.returncode, done.stdout) == (code, f"{NOT_KNOWN}Two{KNOWN}")
+
+
+def test_model_server_py_stops_at_an_error_part_way(run_model_server_py):
+    done = run_model_server_py((200, [*says("Two")[:1], {"error": {"message": "out of memory"}}]))
+    assert (done.returncode, done.stdout) == (REJECTED, f"{NOT_KNOWN}Two")
+    assert "out of memory" in done.stderr
+
+
+def test_model_server_py_says_when_the_server_is_not_running(local_model):
+    done = ask_model_server_py()
+    assert (done.returncode, done.stdout) == (OFFLINE, "")
+
+
 @pytest.mark.parametrize("text", ["", "yes", "{}", '{"help": true, "file": null}'])
 def test_a_text_message_other_than_stop_asks_claude_nothing_and_keeps_the_session(tmp_path, text):
     asked = []
@@ -1609,7 +1710,7 @@ def test_a_file_is_transcribed_with_the_boxes_that_were_ticked(tmp_path, params,
         asked.append((speakers, clean))
         return await fake_transcribe_file(path, speakers)
 
-    app = live.create_app(fake_transcribe, WRITERS, transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
+    app = live.create_app(fake_transcribe, fake_write, transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
     with TestClient(app, base_url=live.ORIGIN) as client:
         response = client.post(
             "/file", params={"filename": "a.m4a", **params}, content=FILE.encode(), headers={"origin": live.ORIGIN}
@@ -1652,7 +1753,7 @@ def test_only_one_file_is_transcribed_at_a_time(tmp_path):
         return await fake_transcribe_file(path, speakers, clean)
 
     async def run():
-        app = live.create_app(fake_transcribe, WRITERS, slow, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
+        app = live.create_app(fake_transcribe, fake_write, slow, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
         transport = httpx2.ASGITransport(app=app)
         async with httpx2.AsyncClient(transport=transport, base_url=live.ORIGIN) as client:
             params, headers = {"filename": "a.m4a"}, {"origin": live.ORIGIN}
@@ -1672,10 +1773,11 @@ def test_the_speaker_check_is_passed_to_the_page(client, monkeypatch):
     assert client.get("/speakers").json() is True
 
 
-@pytest.mark.parametrize("ready", [False, True])
-def test_the_claude_check_is_passed_to_the_page(client, monkeypatch, ready):
-    monkeypatch.setattr(tidy, "has_credentials", lambda: ready)
-    assert client.get("/claude").json() is ready
+def test_the_page_is_told_which_model_is_connected_and_where_text_goes(client, monkeypatch):
+    claude = {"name": "claude-opus-5-5", "script": "claude.py", "place": "Anthropic"}
+    assert client.get("/model").json() == claude
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    assert client.get("/model").json() is None
 
 
 def reveal(client, name=NAME, file="transcript", headers=None):
@@ -1738,13 +1840,12 @@ def fake_setup(monkeypatch, tmp_path, packages, models, helper, credentials):
         (tmp_path / "CallAudio.app" / "Contents" / "MacOS").mkdir(parents=True)
         (tmp_path / "CallAudio.app" / "Contents" / "MacOS" / "CallAudio").write_text("")
     monkeypatch.setattr(tidy, "has_credentials", lambda: credentials)
-    for name in ("TRANSCRIBE_LANGUAGE", "TRANSCRIBE_CLAUDE_MODEL"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("TRANSCRIBE_LANGUAGE", raising=False)
 
 
 def test_the_set_up_check_lists_every_step_as_done_on_a_mac_with_everything(monkeypatch, tmp_path):
-    models = {live.MODEL_ID, live.SPEAKER_MODEL_ID, tidy.MODEL_ID}
-    fake_setup(monkeypatch, tmp_path, {"transcribe.py", "tidy.py", "claude.py"}, models, True, True)
+    models = {live.MODEL_ID, live.SPEAKER_MODEL_ID}
+    fake_setup(monkeypatch, tmp_path, {"transcribe.py", "claude.py"}, models, True, True)
     monkeypatch.setenv("TRANSCRIBE_LANGUAGE", "fr")
     monkeypatch.setenv("TRANSCRIBE_CLAUDE_MODEL", "claude-test")
     report, ready = live.check_setup()
@@ -1752,10 +1853,9 @@ def test_the_set_up_check_lists_every_step_as_done_on_a_mac_with_everything(monk
         "1. Transcribe: done\n"
         "2. Label speakers: done\n"
         "3. Record an app: done\n"
-        "4. Local tidy: done\n"
-        "5. Claude tidy and questions: done\n"
+        "4. Connect a model: done\n"
         "Language: fr\n"
-        "Claude model: claude-test"
+        "Model: claude-test, through Anthropic"
     )
     assert ready is True
 
@@ -1767,12 +1867,9 @@ def test_the_set_up_check_says_how_to_finish_each_step_on_a_mac_with_only_step_1
         "1. Transcribe: done\n"
         "2. Label speakers: not done. Still to do: follow step 2 in SETUP.md.\n"
         "3. Record an app: not done. Still to do: run `./call_audio/build.sh`.\n"
-        "4. Local tidy: not done. Still to do: run `uv sync --script tidy.py`, "
-        "then run `uvx --from huggingface_hub hf download lmstudio-community/gemma-4-E4B-it-MLX-4bit`.\n"
-        "5. Claude tidy and questions: not done. Still to do: run `uv sync --script claude.py`, "
-        "then sign in or add a key, as step 5 in SETUP.md says.\n"
+        "4. Connect a model: not done. Still to do: add a key, or the address and name of a model, as step 4 in SETUP.md says.\n"
         "Language: en\n"
-        "Claude model: claude-opus-5-5"
+        "Model: none"
     )
     assert ready is True
 
@@ -1791,14 +1888,12 @@ def test_the_set_up_check_fails_until_step_1_is_done(monkeypatch, tmp_path, pack
     assert ready is False
 
 
-@pytest.mark.parametrize("missing", tidy.MODEL_FILES)
-def test_a_gemma_download_that_stopped_early_is_not_done(monkeypatch, tmp_path, missing):
-    fake_setup(monkeypatch, tmp_path, {"transcribe.py", "tidy.py", "claude.py"}, set(), True, True)
-    monkeypatch.setattr(live, "model_ready", lambda model, file: file != missing)
-    assert live.check_setup()[0].splitlines()[3] == (
-        "4. Local tidy: not done. Still to do: "
-        "run `uvx --from huggingface_hub hf download lmstudio-community/gemma-4-E4B-it-MLX-4bit`."
-    )
+def test_the_set_up_check_asks_for_claudes_package_only_if_claude_is_used(monkeypatch, tmp_path, request):
+    fake_setup(monkeypatch, tmp_path, {"transcribe.py"}, {live.MODEL_ID}, False, True)
+    assert live.check_setup()[0].splitlines()[3] == "4. Connect a model: not done. Still to do: run `uv sync --script claude.py`."
+    request.getfixturevalue("local_model")
+    report = live.check_setup()[0].splitlines()
+    assert (report[3], report[-1]) == ("4. Connect a model: done", "Model: small-model, through a model server on this Mac")
 
 
 @pytest.mark.parametrize(("ready", "code"), [(True, 0), (False, 1)])
@@ -1980,7 +2075,7 @@ def label(client, name=NAME, headers=None, **params):
 
 def label_with(tmp_path, transcribe_file, **params):
     """Label the session with this stand-in for transcribe.py."""
-    app = live.create_app(fake_transcribe, WRITERS, transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
+    app = live.create_app(fake_transcribe, fake_write, transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
     with TestClient(app, base_url=live.ORIGIN) as client:
         return label(client, **params)
 
@@ -2151,7 +2246,7 @@ def test_speakers_are_not_labelled_while_a_file_is_transcribed(call, tmp_path):
         return await fake_transcribe_file(path, speakers, clean)
 
     async def run():
-        app = live.create_app(fake_transcribe, WRITERS, slow, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
+        app = live.create_app(fake_transcribe, fake_write, slow, tmp_path / "transcripts", fake_answer, tmp_path / "reference")
         transport = httpx2.ASGITransport(app=app)
         async with httpx2.AsyncClient(transport=transport, base_url=live.ORIGIN) as client:
             headers = {"origin": live.ORIGIN}

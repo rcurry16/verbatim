@@ -2,9 +2,9 @@
 # requires-python = ">=3.11"
 # dependencies = ["anthropic==2.18.0"]
 # ///
-"""Ask Claude for the draft instead of Gemma. The transcript and notes are sent to Anthropic.
+"""Ask Claude for a draft or an answer. The transcript and notes are sent to Anthropic.
 
-live.py runs this file as a separate process, as it does tidy.py. It reads the system and user messages as JSON
+live.py runs this file as a separate process, as it does model_server.py. It reads the system and user messages as JSON
 from stdin and prints Claude's answer. The exit codes are in tidy.py.
 
 With --answer it answers the user's own question about a session, and prints the answer as it is written.

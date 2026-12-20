@@ -1,14 +1,14 @@
 # Set up
 
-This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 5 are optional. Do only the ones you want.
+This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 4 are optional. Do only the ones you want.
 
-Everything runs on your Mac, except Claude tidy and the questions you ask Claude, which both use step 5.
+Transcribing runs on your Mac. Step 4 connects a model for drafts and questions, which can run on your Mac or online.
 
 ## What you need
 
-- A Mac with Apple silicon (M1 or later). Local tidy uses MLX, which runs only on Apple silicon.
+- A Mac with Apple silicon (M1 or later).
 - macOS 14.4 or later to record an app's sound (Call and Listen).
-- About 2 GB of disk space, plus 7 GB for Local tidy.
+- About 2 GB of disk space.
 - [Homebrew](https://brew.sh). Then install `uv` and `ffmpeg`:
 
 ```bash
@@ -43,7 +43,7 @@ To see which steps are done, at any time:
 uv run live.py --check
 ```
 
-It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the Claude model in use. It only reports, and it works while `live.py` runs in another terminal. For step 5 it checks that a sign-in or a key is there, not that it still works.
+It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the model in use. It only reports, and it works while `live.py` runs in another terminal. For step 4 it checks that your settings are there, not that the model answers.
 
 ## 2. Label speakers (optional)
 
@@ -83,55 +83,56 @@ The Dock app shows the same page, so `live.py` must be running when you use it.
 
 After you pull a new version of Verbatim, press Cmd+R in the Dock app, because it can keep showing the old page. To get a new icon, remove Verbatim from your Applications folder, then add it to the Dock again.
 
-## 4. Local tidy (optional)
+## 4. Connect a model (optional)
 
-Local tidy turns your notes and the transcript into a draft, using Google's Gemma model on your Mac. Nothing is sent anywhere.
+"Tidy up" and the question box need a model. Verbatim does not come with one. Connect your own, in one of these two ways. The settings go in a file called `.env` in this folder. Git ignores it. If you have no `.env` yet, run `cp -n .env.example .env`, then remove the `# ` from the lines you want.
 
-```bash
-uv sync --script tidy.py
-uvx --from huggingface_hub hf download lmstudio-community/gemma-4-E4B-it-MLX-4bit
+Start `live.py` again after a change. If both ways are set, the model server is used, not Claude.
+
+### A model server
+
+This works with any server that has an OpenAI-style API (one that answers at `/v1/chat/completions`). [oMLX](https://omlx.ai), [LM Studio](https://lmstudio.ai) and [Ollama](https://ollama.com) run one on your Mac, so your text stays there. Many online services have one too, and then your text goes to them.
+
+1. Start the server, and load or download a chat model in it.
+2. Put its address and the model's name in `.env`:
+
+```
+TRANSCRIBE_MODEL_URL=http://localhost:8000/v1
+TRANSCRIBE_MODEL=the-name-of-your-model
 ```
 
-The model is about 6.9 GB. It needs no account. Tidying takes about half a minute and 8 GB of memory, which is freed when it finishes.
+3. If the server needs a key, add `TRANSCRIBE_MODEL_KEY=` and the key, then run `chmod 600 .env` so only you can read it.
 
-## 5. Claude tidy and questions (optional)
+- The server shows its address. Usual ones are port 8000 for oMLX, 1234 for LM Studio and 11434 for Ollama. The address usually ends in `/v1`.
+- To see the names it knows, run `curl http://localhost:8000/v1/models` with your own address.
+- Set the model's context length, which is how much text it can read at once, to at least 32,000 tokens for an hour-long call. Some servers start with much less, and can drop the start of a long transcript without saying so.
+- If only one of the two lines is set, or the address does not start with `http://` or `https://`, Verbatim uses no model. It does not use Claude instead.
+- A bigger model usually writes better drafts, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
 
-Claude tidy does the same job using Claude, through Anthropic's API. It sends the transcript and your notes to Anthropic. It never sends the audio.
+### Claude
 
-Each tidy is billed to an Anthropic Console account. That is separate from a claude.ai plan.
-
-First install the package:
+This sends your text to Anthropic. Each call is billed to an Anthropic Console account, which is separate from a claude.ai plan. First install the package:
 
 ```bash
 uv sync --script claude.py
 ```
 
-Then sign in, or use an API key.
+To use an API key:
 
-To sign in:
+1. Create a key at [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys).
+2. Put it in `.env`, as one line: `ANTHROPIC_API_KEY=sk-ant-...`.
+3. Run `chmod 600 .env` so only you can read it.
+
+Or sign in, with no key to store:
 
 ```bash
 brew install anthropics/tap/ant
 ant auth login
 ```
 
-A browser tab opens. Sign in to the Console, or create an account, and approve. No key is created or stored in this folder. The sign-in runs out after some weeks, so run `ant auth login` again when Claude tidy asks for a sign-in.
-
-If you use Claude Code, keep its own login current. If its login runs out, Claude Code can switch to this sign-in and bill your Console account.
-
-To use an API key instead:
-
-1. Create a key at [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys).
-2. Put it in a file called `.env` in this folder, as one line: `ANTHROPIC_API_KEY=sk-ant-...`. If you have no `.env` yet, you can start from an example: run `cp -n .env.example .env`, then remove the `# ` before `ANTHROPIC_API_KEY` and put your key in.
-3. Run `chmod 600 .env` so only you can read it. Git ignores the file.
+A browser tab opens. Sign in to the Console, or create an account, and approve. The sign-in runs out after some weeks, so run `ant auth login` again when the page asks for a sign-in. If you use Claude Code, keep its own login current. If its login runs out, Claude Code can switch to this sign-in and bill your Console account.
 
 A key set in the terminal takes priority over `.env`. A key also takes priority over a sign-in.
-
-Start `live.py` again, then press "Claude tidy" after a session.
-
-Until Claude has a sign-in or a key, "Claude tidy", "Add file" and "Ask" are greyed out in the page. After you sign in, go back to the page and they work. After you add a key to `.env`, start `live.py` again first. The page does not check the package, so run the `uv sync` line above as well.
-
-The questions you ask in the From Claude panel use the same set-up. Each one sends the transcript and your notes to Anthropic, with any files in your `reference/` folder and any file you added on the page. It is billed the same way. The tokens each call used and its estimated cost are saved in `transcripts/NAME-claude.md`, and in `transcripts/claude-usage.csv` for all sessions together.
 
 ## Model licences
 
@@ -139,8 +140,7 @@ You download each model yourself, under its own licence:
 
 - Cohere Transcribe 2 Nano: Apache 2.0
 - pyannote `speaker-diarization-community-1`: CC BY 4.0, after you accept its terms
-- Gemma 4: Apache 2.0, see the [Gemma 4 licence page](https://ai.google.dev/gemma/docs/gemma_4_license)
-- Claude: under your Anthropic Console account's terms
+- The model you connect in step 4: under its own licence, or the terms of the service you use
 
 ## If something goes wrong
 

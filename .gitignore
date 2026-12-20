@@ -4,7 +4,7 @@ transcripts/
 # Your own files for the question box
 reference/
 
-# Holds the Claude API key
+# Holds your settings and any API key
 .env
 *.m4a
 *.mp3

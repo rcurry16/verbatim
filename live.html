@@ -39,7 +39,7 @@
   :where(#panes) > section { flex: 2 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 1.75rem 2rem 1.25rem; }
   #panes h2 { margin: 0 0 0.9rem; font-size: 1rem; font-weight: 650; }
   #notes-pane { display: flex; flex-direction: column; background: var(--bar); }
-  #fold-notes, #fold-claude { font-size: 1.4rem; line-height: 1; }
+  #fold-notes, #fold-questions { font-size: 1.4rem; line-height: 1; }
   /* A folded pane shrinks to a strip with the button that opens it again */
   #panes > section.folded { flex: none; width: 3.25rem; padding-inline: 0; align-items: center; }
   .folded > :not(.pane-head), .folded h2 { display: none; }
@@ -54,9 +54,9 @@
   .pane-head { display: flex; justify-content: space-between; align-items: baseline; }
 
   /* Only the items scroll, so the question box stays in view */
-  #claude-pane { flex: none; width: clamp(18rem, 27vw, 26rem); display: flex; flex-direction: column; padding-inline: 1.25rem;
+  #questions-pane { flex: none; width: clamp(18rem, 27vw, 26rem); display: flex; flex-direction: column; padding-inline: 1.25rem;
                  overflow: hidden; border-left: 1px solid var(--line); background: var(--bar); }
-  #claude-pane h2 { margin-bottom: 0.5rem; }
+  #questions-pane h2 { margin-bottom: 0.5rem; }
   #ask-area { flex: none; padding-bottom: 0.9rem; border-bottom: 1px solid var(--line); }
   #ask-row { display: flex; align-items: flex-end; gap: 0.6rem; }
   #question { flex: 1; min-width: 0; max-height: 8rem; padding: 0.45rem 0.8rem; border: 1px solid var(--line); border-radius: 8px;
@@ -122,8 +122,7 @@
   #top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; padding: 0.6rem 1.5rem; }
   #top-row .grow { flex: 1; }
   #toggle { margin-left: auto; }  /* far right on its row, also when a narrow window wraps the bar */
-  #tidy-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.75rem; }  /* both as wide as the wider */
-  #tidy-buttons button { min-width: 8rem; }  /* so "Tidying" doesn't shrink them */
+  #tidy { min-width: 8rem; }  /* so "Tidying" doesn't shrink it */
   #status-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0; padding: 0 1.5rem 0.6rem;
                 font-size: 0.95rem; color: var(--quiet); }
   #status-row:has(> #status:empty) { display: none; }
@@ -178,7 +177,7 @@
     #panes { flex-direction: column; }
     :where(#panes) > section { min-height: 12rem; padding: 1.5rem 1.25rem; }
     #transcript-pane { border-left: 0; border-top: 1px solid var(--line); }
-    #claude-pane { flex: 3 1 0; width: auto; min-height: 24rem; border-left: 0; border-top: 1px solid var(--line); }
+    #questions-pane { flex: 3 1 0; width: auto; min-height: 24rem; border-left: 0; border-top: 1px solid var(--line); }
     #panes > section.folded { flex: none; width: auto; min-height: 0; padding-block: 0.5rem; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -214,9 +213,7 @@
     <button id="copy-transcript" class="small" hidden>Copy transcript</button>
     <button id="copy" class="small" hidden>Copy notes</button>
     <button id="back" class="second" hidden>Back to my notes</button>
-    <span id="tidy-buttons" hidden>
-      <button id="tidy-local" class="second">Local tidy</button><button id="tidy-claude" class="second">Claude tidy</button>
-    </span>
+    <button id="tidy" class="second" hidden>Tidy up</button>
     <button id="toggle" title="Shortcut: Ctrl+Shift+S">Start</button>
     <p id="no-helper" hidden>To record an app, run ./call_audio/build.sh in the terminal, then come back to this page.</p>
     <p id="dock-hint" hidden>For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says. Here, Safari mutes you in the call.</p>
@@ -266,10 +263,10 @@
         </div>
       </div>
     </section>
-    <section id="claude-pane" aria-labelledby="claude-title">
+    <section id="questions-pane" aria-labelledby="questions-title">
       <div class="pane-head">
-        <h2 id="claude-title">From Claude</h2>
-        <button class="plain" id="fold-claude" aria-label="Hide From Claude" aria-expanded="true">»</button>
+        <h2 id="questions-title">Questions</h2>
+        <button class="plain" id="fold-questions" aria-label="Hide questions" aria-expanded="true">»</button>
       </div>
       <div id="ask-area">
         <div id="ask-row">
@@ -285,7 +282,7 @@
         </div>
         <p id="cost"></p>
       </div>
-      <div id="items" role="log" aria-labelledby="claude-title"></div>
+      <div id="items" role="log" aria-labelledby="questions-title"></div>
     </section>
   </div>
 </main>
@@ -504,13 +501,13 @@ function showParagraphs(paragraphs) {
   if (player) drawTrack();
 }
 
-// ---- From Claude ----
+// ---- Questions ----
 // The question box asks the user's own question about a finished session. It sends the transcript, their notes and any files
-// to Anthropic, and shows Claude's answer as it is written. Each question adds an item to the panel, and items stay until the
+// to the connected model, and shows its answer as it is written. Each question adds an item to the panel, and items stay until the
 // next session. The panel is hidden while a session records.
-// live.py adds each answer to the session's Claude record, so the request names the session.
-// live.py stops Claude after 30 seconds, so no reply by ANSWER_WAIT means live.py itself is stuck.
-const ANSWER_WAIT = 40000;
+// live.py adds each answer to the session's model record, so the request names the session.
+// live.py stops the model after 5 minutes, so no reply by MODEL_WAIT means live.py itself is stuck.
+const MODEL_WAIT = 330000;
 const STOPPED_MARK = "\x1e";  // live.py sends this before the reason an answer stopped part way
 let answers = new AbortController();  // stops this session's requests when the next one starts
 // One .md or .txt file to answer from. Its text is sent with each question, and is kept only in this page.
@@ -520,41 +517,41 @@ async function chooseReference() {
   const [file] = $("reference").files;
   $("reference").value = "";  // so choosing the same file again reads it again
   if (!file) return;
-  if (!/\.(md|txt)$/i.test(file.name)) return setStatus("Choose a .md or .txt file for Claude to read.");
+  if (!/\.(md|txt)$/i.test(file.name)) return setStatus("Choose a .md or .txt file.");
   showReference({name: file.name, text: await file.text()});
 }
 
 function showReference(chosen) {
   reference = chosen;
   $("reference-name").textContent = chosen ? chosen.name : "Add file";
-  $("reference-pick").title = claudeReady === false ? NO_CLAUDE
-    : chosen ? chosen.name : "Add a .md or .txt file for Claude to read. It is sent to Anthropic with each question you ask.";
+  $("reference-pick").title = model === null ? NO_MODEL
+    : chosen ? chosen.name : "Add a .md or .txt file to answer from. It is sent with each question you ask.";
   $("reference-remove").hidden = !chosen;
 }
 
-// Claude tidy, the question box and the file all need a sign-in or a key. Null until live.py has said whether there is
-// one. Only a clear "no" turns them off, so a slow reply never locks anyone out. A press then says what is wrong.
-const NO_CLAUDE = "To use Claude, follow step 5 in SETUP.md, then come back to this page. If you add a key to .env, start live.py again.";
-let claudeReady = null;
+// Tidy up, the question box and the file all need a model. Null if there is none, and undefined until live.py has said.
+// Only a clear "none" turns them off, so a slow reply never locks anyone out. A press then says what is wrong.
+const NO_MODEL = "To tidy up or ask questions, connect a model. Follow step 4 in SETUP.md, then start live.py again.";
+let model;
 
-function showClaude() {
-  const off = claudeReady === false;
-  $("tidy-claude").disabled = off || $("modes").disabled;  // the mode switch is off while the page is busy
-  $("tidy-claude").title = off ? NO_CLAUDE : "";
+function showModel() {
+  const off = model === null;
+  $("tidy").disabled = off || $("modes").disabled;  // the mode switch is off while the page is busy
+  $("tidy").title = off ? NO_MODEL : model ? `Uses ${model.name}. Sends the transcript and your notes to ${model.place}.` : "";
   $("ask").disabled = off;
-  $("ask-note").textContent = off ? NO_CLAUDE
-    : "Ask sends the transcript, your notes and any reference files to Anthropic. Claude can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.";
+  $("ask-note").textContent = off ? NO_MODEL
+    : `Ask sends the transcript, your notes and any reference files to ${model ? `${model.name}, through ${model.place}` : "the model you connected"}. It can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.`;
   $("reference").disabled = off;
   showReference(reference);
 }
 
-async function loadClaude() {
+async function loadModel() {
   try {
-    claudeReady = await (await fetch("/claude", {signal: AbortSignal.timeout(5000)})).json();
+    model = await (await fetch("/model", {signal: AbortSignal.timeout(5000)})).json();
   } catch {
-    claudeReady = null;
+    model = undefined;
   }
-  showClaude();
+  showModel();
 }
 
 // Changes the items without moving the one the user is reading. At the top there is nothing to hold, so the newest shows
@@ -566,7 +563,7 @@ function keepPlace(change) {
   if (reading) list.scrollTop += reading.getBoundingClientRect().top - before;
 }
 
-// Adds an item at the top of the panel: the question, when it was asked, Claude's answer and the files sent.
+// Adds an item at the top of the panel: the question, when it was asked, the answer and the files sent.
 // Returns a function that changes either of the last two
 function addItem(question) {
   const when = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
@@ -592,16 +589,16 @@ async function askQuestion() {
 async function requestAnswer(question) {
   const {signal} = answers;
   const update = addItem(question);
-  $("claude-pane").scrollIntoView({block: "nearest"});  // in a narrow window the panel can be below the edge
+  $("questions-pane").scrollIntoView({block: "nearest"});  // in a narrow window the panel can be below the edge
   const show = said => update({said});
   const transcript = [...views.values()].map(({paragraph: {speaker, final, live}}) =>
     `${speaker ? speaker + ": " : ""}${`${final} ${live}`.trim()}`).join("\n");
   let answer = "", stopped = true;
-  show("Claude is reading the transcript…");
+  show("Reading the transcript…");
   try {
     const response = await fetch(`/answer?name=${notesName}`, {
       method: "POST", body: JSON.stringify({question, transcript, notes: $("notes").value, file: reference}),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_WAIT)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(MODEL_WAIT)]),
     });
     const files = response.headers.get("X-Files");  // none if nothing was sent
     if (files) update({files: `Files sent: ${JSON.parse(files).join(", ") || "none"}`});
@@ -622,7 +619,7 @@ async function requestAnswer(question) {
   return stopped;
 }
 
-// Shows what this session's calls to Claude have cost. live.py adds them up, so Claude tidy counts too
+// Shows what this session's calls have cost. live.py adds them up, so Tidy up counts too. It sends null if it knows no prices
 let costRequest = 0;
 
 async function showCost() {
@@ -632,7 +629,7 @@ async function showCost() {
     const response = await fetch(`/cost?name=${notesName}`, {method: "POST", signal: AbortSignal.timeout(5000)});
     if (response.ok) cost = await response.json();
   } catch {}  // the line says so
-  if (request === costRequest) $("cost").textContent = `Estimated cost of this session: ${cost}`;  // a later one has newer figures
+  if (request === costRequest) $("cost").textContent = cost === null ? "" : `Estimated cost of this session: ${cost}`;  // a later one has newer figures
 }
 
 function clearItems() {
@@ -688,7 +685,7 @@ let draft = null;
 // Folding hides a pane but keeps what it holds. Tidying still reads folded notes. The notes fold to the left, the panel to the right
 const FOLDS = {
   "notes-pane": {button: "fold-notes", name: "notes", arrows: ["«", "»"]},
-  "claude-pane": {button: "fold-claude", name: "From Claude", arrows: ["»", "«"]},
+  "questions-pane": {button: "fold-questions", name: "questions", arrows: ["»", "«"]},
 };
 
 function fold(pane, folded = !$(pane).classList.contains("folded")) {
@@ -702,7 +699,7 @@ function fold(pane, folded = !$(pane).classList.contains("folded")) {
 function showNotes(canTidy) {
   $("notes-pane").hidden = false;
   $("draft-pane").hidden = $("copy").hidden = $("back").hidden = true;
-  $("tidy-buttons").hidden = $("copy-transcript").hidden = !canTidy;
+  $("tidy").hidden = $("copy-transcript").hidden = !canTidy;
   $("label").hidden = !(canTidy && canLabel);
   $("toggle").classList.toggle("second", canTidy);
   showTranscript(true);
@@ -747,24 +744,19 @@ function showDraft() {
   $("summary").textContent = draft.summary;
   $("topics").replaceChildren(...draft.topics.flatMap(({title, points}) =>
     [make("h2", "", title), make("ul", "", ...points.map(pointElement))]));
-  $("notes-pane").hidden = $("tidy-buttons").hidden = $("copy-transcript").hidden = $("label").hidden = true;
+  $("notes-pane").hidden = $("tidy").hidden = $("copy-transcript").hidden = $("label").hidden = true;
   $("draft-pane").hidden = $("copy").hidden = $("back").hidden = false;
   $("draft-pane").scrollTop = 0;
   showTranscript(false);
 }
 
-// Local tidy uses Gemma on this Mac. Claude tidy sends the transcript and notes to Anthropic.
-async function tidyUp(writer, button) {
+async function tidyUp() {
   setBusy(true, "Tidying");
-  const label = button.textContent;
-  button.textContent = "Tidying";
-  setStatus(writer === "claude"
-    ? "Claude is reading the transcript. It and your notes are sent to Anthropic."
-    : "Gemma is reading the transcript on this Mac. It usually takes about half a minute.");
+  $("tidy").textContent = "Tidying";
+  setStatus(model ? `${model.name} is reading the transcript. It and your notes are sent to ${model.place}.` : "The model is reading the transcript.");
   try {
-    // live.py stops the model after 5 minutes, so no reply by then means live.py itself is stuck
-    const response = await fetch(`/tidy?${new URLSearchParams({name: notesName, writer})}`,
-      {method: "POST", body: $("notes").value, signal: AbortSignal.timeout(330000)});
+    const response = await fetch(`/tidy?${new URLSearchParams({name: notesName})}`,
+      {method: "POST", body: $("notes").value, signal: AbortSignal.timeout(MODEL_WAIT)});
     if (response.ok) {
       draft = await response.json();
       showDraft();
@@ -773,8 +765,8 @@ async function tidyUp(writer, button) {
   } catch {
     setStatus("Could not tidy up, because live.py did not reply. Check it is running in the terminal, then try again.");
   }
-  if (writer === "claude") showCost();  // a tidy that failed may still be billed
-  button.textContent = label;
+  showCost();  // a tidy that failed may still be billed
+  $("tidy").textContent = "Tidy up";
   setBusy(false);
 }
 
@@ -1041,10 +1033,10 @@ const MUTED = inSafariTab
 
 // Starting and tidying each hold every control, so they can't overlap. The tab title names the job, if one is given
 function setBusy(busy, doing = "") {
-  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("tidy-local").disabled = $("back").disabled = busy;
+  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = busy;
   job = doing;
   showTitle();
-  showClaude();
+  showModel();
   showLabel();
 }
 
@@ -1106,7 +1098,7 @@ async function start() {
     session.opened = true;
     closePlayer();
     clearItems();
-    $("claude-pane").hidden = true;  // Claude is for after the session
+    $("questions-pane").hidden = true;  // questions are for after the session
     showParagraphs([]);
     $("mic-meter").hidden = mode === "listen";
     $("call-meter").hidden = mode === "me";
@@ -1170,7 +1162,7 @@ function finish() {
   setLevel("call-level", 0);
   $("wave").hidden = $("activity").hidden = $("mic-meter").hidden = $("call-meter").hidden = true;
   $("modes").hidden = false;
-  $("claude-pane").hidden = false;
+  $("questions-pane").hidden = false;
   $("toggle").textContent = "Start";
   $("toggle").classList.remove("running");
   setBusy(false);
@@ -1291,10 +1283,9 @@ addEventListener("drop", event => {
   showMode();
 });
 $("notes").oninput = saveNotes;
-$("tidy-local").onclick = () => tidyUp("gemma", $("tidy-local"));
-$("tidy-claude").onclick = () => tidyUp("claude", $("tidy-claude"));
+$("tidy").onclick = tidyUp;
 $("fold-notes").onclick = () => fold("notes-pane");
-$("fold-claude").onclick = () => fold("claude-pane");
+$("fold-questions").onclick = () => fold("questions-pane");
 $("copy").onclick = copyDraft;
 $("label").onclick = labelSpeakers;
 $("back").onclick = () => showNotes(true);
@@ -1302,12 +1293,12 @@ $("show-transcript").onclick = () => showTranscript(true);
 $("hide-transcript").onclick = () => showTranscript(false);
 // Leaving the page ends a session, so ask first
 addEventListener("beforeunload", event => { if (session || notesUnsaved()) event.preventDefault(); });
-addEventListener("focus", () => { loadApps(); loadSpeakers(); loadClaude(); });
-showClaude();
+addEventListener("focus", () => { loadApps(); loadSpeakers(); loadModel(); });
+showModel();
 showMode();
 loadApps();
 loadSpeakers();
-loadClaude();
+loadModel();
 </script>
 </body>
 </html>
