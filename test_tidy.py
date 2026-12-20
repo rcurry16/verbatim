@@ -233,6 +233,11 @@ def test_jobs_from_a_microphone_session_have_no_names():
     ]
 
 
+def test_a_summary_written_last_is_kept():
+    draft = tidy.read_answer("# Sam\n- Sam rang. [1]\nSUMMARY: A short call.", LINES)
+    assert (draft.summary, len(draft.topics[0].points)) == ("A short call.", 1)
+
+
 def test_a_summary_under_a_topic_is_left_out():
     draft = tidy.read_answer("SUMMARY: Fine.\n# Sam\n- Sam rang. [1]\nSUMMARY: A call.\n- SUMMARY: Again.\n# Room\n- It is free. [2]", LINES)
     assert draft.summary == "Fine."
@@ -316,6 +321,7 @@ LOCAL = "a model server on this Mac"
         (None, "small", True, None),
         ("localhost:8000/v1", "small", True, None),
         ("file:///etc/hosts", "small", True, None),
+        ("http://[::1/v1", "small", True, None),
     ],
 )
 def test_the_connected_model_is_the_server_named_or_claude_and_never_a_guess(monkeypatch, address, name, claude, chosen):
@@ -324,8 +330,17 @@ def test_the_connected_model_is_the_server_named_or_claude_and_never_a_guess(mon
         monkeypatch.delenv(setting, raising=False)
         if value is not None:
             monkeypatch.setenv(setting, value)
+    monkeypatch.delenv("TRANSCRIBE_MODEL_KEY", raising=False)
     monkeypatch.setattr(tidy, "has_credentials", lambda: claude)
     assert tidy.chosen_model() == (chosen and tidy.Model(*chosen))
+
+
+def test_a_server_key_alone_does_not_connect_claude(monkeypatch):
+    for setting in ("TRANSCRIBE_MODEL_URL", "TRANSCRIBE_MODEL"):
+        monkeypatch.delenv(setting, raising=False)
+    monkeypatch.setenv("TRANSCRIBE_MODEL_KEY", "secret")
+    monkeypatch.setattr(tidy, "has_credentials", lambda: True)
+    assert tidy.chosen_model() is None
 
 
 def test_a_wrong_language_names_the_code_the_codes_that_work_and_the_setting():

@@ -151,19 +151,26 @@ class Model:
     place: str
 
 
+def on_this_mac(address: str) -> bool:
+    """Say whether a model server's address is on this Mac."""
+    return urlsplit(address).hostname in {"localhost", "127.0.0.1", "::1"}
+
+
 def chosen_model() -> Model | None:
     """Return the model the user has connected, or None. It does not check that the model answers.
 
-    A model server comes before Claude. If only part of its address and name is set, this returns None and never Claude,
-    so text meant for a model on this Mac is not sent to Anthropic.
+    A model server comes before Claude. If only part of one is set, this returns None and never Claude, so text meant for
+    a model on this Mac is not sent to Anthropic.
     """
     address, name = os.environ.get("TRANSCRIBE_MODEL_URL"), os.environ.get("TRANSCRIBE_MODEL")
-    if address or name:
-        parts = urlsplit(address or "")
+    if address or name or os.environ.get("TRANSCRIBE_MODEL_KEY"):
+        try:
+            parts = urlsplit(address or "")
+        except ValueError:  # a mistyped address, such as one with half a pair of brackets
+            return None
         if not name or parts.scheme not in {"http", "https"} or not parts.hostname:
             return None
-        here = parts.hostname in {"localhost", "127.0.0.1", "::1"}
-        return Model(name, "model_server.py", "a model server on this Mac" if here else parts.hostname)
+        return Model(name, "model_server.py", "a model server on this Mac" if on_this_mac(address or "") else parts.hostname)
     return Model(claude_model(), "claude.py", "Anthropic") if has_credentials() else None
 
 
@@ -281,7 +288,7 @@ def read_answer(answer: str, lines: list[Line]) -> Draft:
         if row.startswith("#"):
             topics.append(Topic(row.lstrip("# "), []))
         elif topics and re.match(r"(?:[-*]\s+)?SUMMARY:", row):
-            continue  # a small model can add one to each topic, and it cites no line
+            summary = summary or [row.partition("SUMMARY:")[2].strip()]  # a small model can write it late, or under each topic
         elif row and topics:
             topics[-1].points.append(read_point(re.sub(r"^[-*]\s+", "", row), lines))
         elif row:

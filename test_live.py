@@ -684,7 +684,7 @@ def test_a_draft_claude_cannot_write_is_explained(fake_uv, code, message):
         (
             REJECTED,
             (
-                "The model server could not do this. It may be short of memory, or the text may be too long for the model. "
+                "The model server could not do this. It may be busy or short of memory, or the text may be too long for the model. "
                 "The terminal running live.py shows what it said."
             ),
         ),
@@ -1007,6 +1007,30 @@ def test_an_answer_closed_before_its_first_word_is_logged(tmp_path, clock):
     assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row(
         "Ask", "claude-opus-5-5,1204,20,5300,unknown,at least 0.005976"
     )
+
+
+def test_the_model_is_stopped_if_the_page_goes_before_its_first_word(tmp_path, clock):
+    stopped = []
+
+    async def run():
+        asked, gone = asyncio.Event(), asyncio.Event()
+
+        async def answer(system, user):
+            asked.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.append(user)
+            yield "Yes."
+
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            tasks.create_task(press(answer_app(tmp_path, answer), "first", [], gone))
+            await asked.wait()
+            gone.set()  # as when a new session starts
+
+    asyncio.run(run())
+    assert len(stopped) == 1
+    assert (tmp_path / "transcripts" / "model-usage.csv").read_text() == LOG_HEAD + log_row("Ask", "unknown," * 5 + "unknown")
 
 
 def test_rows_already_in_the_log_are_kept(tmp_path, clock):
@@ -1522,7 +1546,7 @@ def run_model_server_py(monkeypatch):
     """
     servers = []
 
-    def run(*replies, key=""):
+    def run(*replies, key="", options=("--answer",)):
         replies = iter(replies)
 
         class Api(http.server.BaseHTTPRequestHandler):
@@ -1531,9 +1555,16 @@ def run_model_server_py(monkeypatch):
                 run.requests.append((self.path, self.headers["authorization"], sent))
                 status, body = next(replies)
                 self.send_response(status)
+                if status == 302:
+                    self.send_header("location", "/elsewhere")
                 self.end_headers()
                 chunks = [body] if isinstance(body, str) else [f"data: {json.dumps(chunk)}\n\n" for chunk in body] + ["data: [DONE]\n\n"]
                 self.wfile.write("".join(chunks).encode())
+
+            def do_GET(self):  # what a redirect would turn the request into
+                run.requests.append((self.path, self.headers["authorization"], None))
+                self.send_response(200)
+                self.end_headers()
 
             def log_message(self, *args):
                 pass
@@ -1544,7 +1575,7 @@ def run_model_server_py(monkeypatch):
         monkeypatch.setenv("TRANSCRIBE_MODEL_URL", f"http://127.0.0.1:{server.server_port}/v1/")
         monkeypatch.setenv("TRANSCRIBE_MODEL", "small-model")
         monkeypatch.setenv("TRANSCRIBE_MODEL_KEY", key)
-        return ask_model_server_py()
+        return ask_model_server_py(*options)
 
     run.requests = []  # the path, the key and the body of each request
     yield run
@@ -1553,8 +1584,8 @@ def run_model_server_py(monkeypatch):
         server.server_close()
 
 
-def ask_model_server_py():
-    command = [sys.executable, str(live.HERE / "model_server.py")]
+def ask_model_server_py(*options):
+    command = [sys.executable, str(live.HERE / "model_server.py"), *options]
     return subprocess.run(command, input=json.dumps(["system", "café"]), capture_output=True, text=True, timeout=30, check=False)
 
 
@@ -1633,6 +1664,40 @@ def test_model_server_py_stops_at_an_error_part_way(run_model_server_py):
     done = run_model_server_py((200, [*says("Two")[:1], {"error": {"message": "out of memory"}}]))
     assert (done.returncode, done.stdout) == (REJECTED, f"{NOT_KNOWN}Two")
     assert "out of memory" in done.stderr
+
+
+def test_model_server_py_leaves_thinking_with_no_start_out_of_a_draft(run_model_server_py):
+    done = run_model_server_py((200, says("# A plan\nLet me see.</think>\n\n", "SUMMARY: Fine.")), options=())
+    assert (done.returncode, done.stdout) == (0, f"{NOT_KNOWN}SUMMARY: Fine.{KNOWN}")
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "said"),
+    [
+        ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in says("It is fr")[:1]), REJECTED, "stopped part way"),
+        ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in says("It", finish="error")), REJECTED, "stopped part way"),
+        ('{"error": "Unexpected endpoint"}', MODEL_MISSING, "Unexpected endpoint"),
+        ("", MODEL_MISSING, "did not send a reply"),
+    ],
+)
+def test_model_server_py_says_when_a_reply_is_not_whole(run_model_server_py, body, code, said):
+    done = run_model_server_py((200, body))
+    assert done.returncode == code
+    assert said in done.stderr
+
+
+def test_model_server_py_never_follows_a_redirect(run_model_server_py):
+    done = run_model_server_py((302, ""), key="secret")
+    assert (done.returncode, done.stdout) == (MODEL_MISSING, "")
+    assert [path for path, _, _ in run_model_server_py.requests] == ["/v1/chat/completions"]
+
+
+def test_model_server_py_uses_no_proxy_for_a_server_on_this_mac(run_model_server_py, monkeypatch):
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")  # nothing answers there
+    done = run_model_server_py((200, says("Yes.")))
+    assert (done.returncode, done.stdout) == (0, f"{NOT_KNOWN}Yes.{KNOWN}")
 
 
 def test_model_server_py_says_when_the_server_is_not_running(local_model):

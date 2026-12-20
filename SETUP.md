@@ -91,7 +91,7 @@ Start `live.py` again after a change. If both ways are set, the model server is 
 
 ### A model server
 
-This works with any server that has an OpenAI-style API (one that answers at `/v1/chat/completions`). [oMLX](https://omlx.ai), [LM Studio](https://lmstudio.ai) and [Ollama](https://ollama.com) run one on your Mac, so your text stays there. Many online services have one too, and then your text goes to them.
+This works with any server that has an OpenAI-style API (one that answers at `/v1/chat/completions`). [oMLX](https://omlx.ai), [LM Studio](https://lmstudio.ai) and [Ollama](https://ollama.com) run one on your Mac, so your text stays there, unless you pick an online model that the server passes it on to. Many online services have one too, and then your text goes to them.
 
 1. Start the server, and load or download a chat model in it.
 2. Put its address and the model's name in `.env`:
@@ -106,6 +106,7 @@ TRANSCRIBE_MODEL=the-name-of-your-model
 - The server shows its address. Usual ones are port 8000 for oMLX, 1234 for LM Studio and 11434 for Ollama. The address usually ends in `/v1`.
 - To see the names it knows, run `curl http://localhost:8000/v1/models` with your own address.
 - Set the model's context length, which is how much text it can read at once, to at least 32,000 tokens for an hour-long call. Some servers start with much less, and can drop the start of a long transcript without saying so.
+- If answers show the model's thinking, turn on the setting in your server that keeps reasoning separate.
 - If only one of the two lines is set, or the address does not start with `http://` or `https://`, Verbatim uses no model. It does not use Claude instead.
 - A bigger model usually writes better drafts, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
 

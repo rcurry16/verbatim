@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 import wave
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -337,7 +337,7 @@ def explain_failure(code: int | None, model: tidy.Model, tidying: bool) -> str:
             tidy.OFFLINE: "Could not reach the model server. Check that it is running, and that TRANSCRIBE_MODEL_URL in .env is right.",
             tidy.MODEL_MISSING: f'The model server has no model called "{model.name}", or its address is wrong. Check TRANSCRIBE_MODEL '
             "and TRANSCRIBE_MODEL_URL in .env, then start live.py again. The address usually ends in /v1.",
-            tidy.REJECTED: "The model server could not do this. It may be short of memory, or the text may be too long for the model. "
+            tidy.REJECTED: "The model server could not do this. It may be busy or short of memory, or the text may be too long for the model. "
             "The terminal running live.py shows what it said.",
         }
     return problems.get(
@@ -671,6 +671,22 @@ def audio_path(folder: Path, name: str, track: str) -> Path | None:
     return next((path for path in sorted(folder.glob(f"{name}-file.*")) if path.suffix in FILE_TYPES), None)
 
 
+async def unless_gone(request: Request, work: Coroutine[None, None, str]) -> str | None:
+    """Wait for some work and return its result. If the page stops listening first, stop the work and return None."""
+    task = asyncio.create_task(work)
+    try:
+        while not task.done():
+            await asyncio.wait([task], timeout=0.5)
+            if not task.done() and await request.is_disconnected():
+                return None
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
 def session_name(request: Request) -> str:
     """Return the session a request is about. Refuses other websites, and names that could leave the folder."""
     # Any website can try to send to this port, so only accept our own page
@@ -941,16 +957,25 @@ def create_app(
         record = reserve(name)  # now, so the record keeps the order answers were asked for
         usage: Usage | None = None
         first = ""
+
+        async def begin() -> str:
+            """Return the first words of the answer, or nothing if it has none."""
+            nonlocal usage
+            async for part in parts:
+                if not isinstance(part, Usage):
+                    return part
+                usage = part
+            return ""
+
         try:
             files = read_reference(reference) + files
             parts = ask(*build_question_prompt(question, transcript, rough, files))
             # Most failures come before the first words, while the status can still say so
-            async for part in parts:
-                if isinstance(part, Usage):
-                    usage = part
-                else:
-                    first = part
-                    break
+            begun = await unless_gone(request, begin())
+            if begun is None:  # a new session has started, or the page has closed
+                spend(name, "Ask", usage or UNKNOWN)  # it may still be billed
+                return Response(status_code=499)
+            first = begun
             problem = "" if first else "The model gave no answer. Press Ask again."
         except AnswerError as error:
             problem = str(error)

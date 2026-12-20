@@ -5,7 +5,7 @@
 """Ask a model on any server with an OpenAI-style API. It can run on this Mac, such as oMLX, LM Studio or Ollama, or online.
 
 live.py runs this file as a separate process, as it does claude.py. It reads the system and user messages as JSON from
-stdin, and prints the answer as it is written. The exit codes are in tidy.py. The server's own error goes to the terminal.
+stdin, and prints the answer. With --answer it prints the answer as it is written. The exit codes are in tidy.py. The server's own error goes to the terminal.
 
 It prints the model's name when the server accepts the request, and what the call used at the end, if the server says.
 Each is JSON between two of tidy.USAGE_MARK.
@@ -54,13 +54,24 @@ def without_thinking(texts: Iterable[str]) -> Iterator[str]:
         yield held
 
 
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuse a redirect, because the text and the key are meant only for the server that .env names."""
+
+    def redirect_request(self, *args: object) -> None:
+        return None
+
+
 def send(body: dict) -> http.client.HTTPResponse:
     """Send the request to the server that .env names."""
     headers = {"Content-Type": "application/json"}
     if key := os.environ.get("TRANSCRIBE_MODEL_KEY"):
         headers["Authorization"] = f"Bearer {key}"
     address = os.environ["TRANSCRIBE_MODEL_URL"].rstrip("/") + "/chat/completions"
-    return urllib.request.urlopen(urllib.request.Request(address, json.dumps(body).encode(), headers), timeout=TIMEOUT)
+    handlers: list[urllib.request.BaseHandler] = [NoRedirects()]
+    if tidy.on_this_mac(address):
+        handlers.append(urllib.request.ProxyHandler({}))  # a proxy set for the Mac would take the text off it
+    request = urllib.request.Request(address, json.dumps(body).encode(), headers)
+    return urllib.request.build_opener(*handlers).open(request, timeout=TIMEOUT)
 
 
 def start(body: dict) -> http.client.HTTPResponse:
@@ -75,7 +86,9 @@ def start(body: dict) -> http.client.HTTPResponse:
         except urllib.error.HTTPError as error:
             said, code = error.read().decode(errors="replace"), error.code
     print(f"The model server said {code}: {said[:2000]}", file=sys.stderr)
-    sys.exit({401: tidy.NO_KEY, 403: tidy.NO_KEY, 404: tidy.MODEL_MISSING}.get(code, tidy.REJECTED))
+    if code == 404 or 300 <= code < 400:  # a redirect means the address is not quite right
+        sys.exit(tidy.MODEL_MISSING)
+    sys.exit(tidy.NO_KEY if code in {401, 403} else tidy.REJECTED)
 
 
 def main() -> None:
@@ -84,12 +97,18 @@ def main() -> None:
     model = os.environ["TRANSCRIBE_MODEL"]
     used: dict | None = None
     finish = None
+    streamed, other = False, ""  # whether a reply came in the form asked for, and anything else that came
 
     def words(reply: http.client.HTTPResponse) -> Iterator[str]:
-        nonlocal used, finish
+        nonlocal used, finish, streamed, other
         for line in reply:
             data = line.removeprefix(b"data:").strip()
-            if not line.startswith(b"data:") or data == b"[DONE]":
+            if not line.startswith(b"data:"):
+                other = (other + data.decode(errors="replace"))[:2000]
+                continue
+            streamed = True
+            if data == b"[DONE]":
+                finish = finish or "stop"
                 continue
             chunk = json.loads(data)
             if chunk.get("error"):
@@ -105,16 +124,25 @@ def main() -> None:
     try:
         with start({"model": model, "messages": messages, "stream": True, "stream_options": {"include_usage": True}}) as reply:
             print_usage(model)
-            for text in without_thinking(words(reply)):
-                print(text, end="", flush=True)
+            if sys.argv[1:] == ["--answer"]:
+                for text in without_thinking(words(reply)):
+                    print(text, end="", flush=True)
+            else:  # a draft is read only when it is whole, so thinking with no <think> before it can go too
+                print(re.sub(r"^.*?</think>\s*", "", "".join(without_thinking(words(reply))), flags=re.DOTALL), end="")
     except (OSError, http.client.HTTPException) as error:
         print(f"Could not reach the model server: {error}", file=sys.stderr)
         sys.exit(tidy.OFFLINE)
+    if not streamed:
+        print(f"The model server did not send a reply in the form Verbatim asked for: {other}", file=sys.stderr)
+        sys.exit(tidy.MODEL_MISSING)
     if used:
         print_usage(model, used)
+    if finish is None or finish == "error":
+        print("The model server's reply stopped part way.", file=sys.stderr)
+        sys.exit(tidy.REJECTED)
     if finish == "content_filter":
         sys.exit(tidy.REFUSED)
-    if finish == "length":
+    if finish in {"length", "model_length"}:
         sys.exit(tidy.TOO_LONG)
 
 
