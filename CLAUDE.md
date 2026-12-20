@@ -25,7 +25,7 @@ Run `./check-page.sh` after any change to `live.html`. It runs `test_page.py`, w
 
 `uv run live.py --check` prints which steps in `SETUP.md` are done (`check_setup`), then exits. It loads no model and opens no port. If `SETUP.md` gains or loses a step, change `check_setup` and its tests to match.
 
-The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it loads and when it regains focus, and greys out what is not, with a hint that names the step.
+The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it loads and when it regains focus, and hides what is not. It does not nudge people to set things up: the README, `SETUP.md` and `live.py --check` do that. `test_a_page_with_nothing_set_up_shows_only_what_works` checks it.
 
 `live.py` runs `transcribe.py`, `claude.py` and `model_server.py` as separate processes with `uv run --offline --script`, so a transcription model's memory is freed when it ends. They report failures by exit code. The codes are defined in `tidy.py` (`MODEL_MISSING`, `TOO_LONG`, `NO_KEY`, `OFFLINE`, `REFUSED`, `REJECTED`), and `live.py` turns each into a message for the page.
 

@@ -27,9 +27,7 @@ SAFARI_MUTED = (
     "For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says."
 )
 MUTED = "The microphone is muted, so Verbatim can't hear you. Check your Mac's sound settings and your headset."
-NO_MODEL = "To tidy up or ask questions, connect a model. Follow step 4 in SETUP.md, then start live.py again."
 SPOKEN = "Word0 word1 word2 Margaret"  # what fake_transcribe reads from the fake microphone
-NO_SPEAKERS = "To label speakers, follow step 2 in SETUP.md, then come back to this page."
 # What transcribe.py is taken to find in the app's sound of a session, when its speakers are labelled
 LABELLED = [Segment("Speaker 1", 0.0, 1.0, "Hello there.", True), Segment("Speaker 2", 2.0, 3.0, "We should start.", True)]
 
@@ -198,18 +196,34 @@ def choose_file(page):
     page.set_input_files("#file", recording)
 
 
-def test_the_speakers_hint_shows_when_the_model_is_missing(page, server):
+def test_a_file_offers_speaker_labels_only_when_the_model_is_there(page, server):
     server.speakers_ready = False
     open_page(page, server)
     page.click("#mode-choice label:has(input[value=file])")
-    expect(page.locator("#speakers")).to_be_disabled()
-    expect(page.locator("label:has(#speakers)")).to_have_attribute("title", NO_SPEAKERS)
-    expect(page.locator("#empty-text")).to_have_text(re.compile(re.escape(f"takes about twice as long. {NO_SPEAKERS}") + "$"))
+    expect(page.locator("label:has(#speakers)")).to_be_hidden()
+    expect(page.locator("#empty-text")).to_have_text(re.compile("Times are always added\\.$"))
     server.speakers_ready = True
     regain_focus(page)
+    expect(page.locator("label:has(#speakers)")).to_be_visible()
     expect(page.locator("#speakers")).to_be_enabled()
-    expect(page.locator("label:has(#speakers)")).to_have_attribute("title", "")
     expect(page.locator("#empty-text")).to_have_text(re.compile("takes about twice as long\\.$"))
+
+
+def test_a_page_with_nothing_set_up_shows_only_what_works(page, server, monkeypatch):
+    server.speakers_ready = False
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    open_page(page, server)
+    expect(page.locator("#mode-choice label:visible")).to_have_text(["Me", "File"])
+    assert "SETUP.md" not in page.locator("body").inner_text()
+    finish_session(page)
+    for control in ("#tidy", "#questions-pane", "#label", "#dock-hint"):
+        expect(page.locator(control)).to_be_hidden()
+    expect(page.locator("#copy-transcript")).to_be_visible()
+    shown = page.locator("body").inner_text()
+    assert [word for word in ("SETUP.md", "connect", "build.sh") if word in shown] == []
+    server.build_helper(CALLS)
+    regain_focus(page)
+    expect(page.locator("#mode-choice label:visible")).to_have_text(["Me", "Call", "Listen", "File"])
 
 
 def test_a_failed_apps_request_leaves_the_choices_as_they_are(page, server):
@@ -223,7 +237,6 @@ def test_a_failed_apps_request_leaves_the_choices_as_they_are(page, server):
     expect(page.locator("input[name=mode][value=call]")).to_be_checked()
     expect(page.locator("input[name=mode][value=listen]")).to_be_enabled()
     expect(page.locator("#call-app")).to_have_value("com.example.radio")
-    expect(page.locator("#no-helper")).to_be_hidden()
     expect(page.locator("#toggle")).to_have_text("Start")
     expect(page.locator("#toggle")).to_be_enabled()
 
@@ -857,7 +870,7 @@ def test_a_question_says_so_when_live_py_hangs(page, server):
     expect(page.locator("#question")).to_have_value("Who spoke?")
 
 
-def test_the_box_says_what_is_sent_and_is_off_until_a_model_is_connected(page, server, monkeypatch):
+def test_the_box_says_what_is_sent_and_shows_only_while_a_model_is_connected(page, server, monkeypatch):
     open_page(page, server)
     finish_session(page)
     sending = (
@@ -866,23 +879,14 @@ def test_the_box_says_what_is_sent_and_is_off_until_a_model_is_connected(page, s
     )
     expect(page.locator("#ask-note")).to_have_text(sending)
     page.fill("#question", "Who spoke?")
-    sent = count_answers(page)
     monkeypatch.setattr(tidy, "has_credentials", lambda: False)
     regain_focus(page)
-    expect(page.locator("#ask")).to_be_disabled()
-    expect(page.locator("#ask-note")).to_have_text(
-        NO_MODEL
-    )
-    expect(page.locator("#tidy")).to_be_disabled()
-    expect(page.locator("#tidy")).to_have_attribute("title", NO_MODEL)
-    expect(page.locator("#reference")).to_be_disabled()
-    page.press("#question", "Enter")
-    expect(page.locator("#items > article")).to_have_count(0)
-    expect(page.locator("#question")).to_have_value("Who spoke?")
-    assert sent == []
+    expect(page.locator("#questions-pane")).to_be_hidden()
+    expect(page.locator("#tidy")).to_be_hidden()
     monkeypatch.setattr(tidy, "has_credentials", lambda: True)
     regain_focus(page)
-    expect(page.locator("#ask")).to_be_enabled()
+    expect(page.locator("#tidy")).to_be_enabled()
+    expect(page.locator("#question")).to_have_value("Who spoke?")
     expect(page.locator("#ask-note")).to_have_text(sending)
 
 
@@ -1084,15 +1088,15 @@ def test_label_speakers_is_not_offered_after_me_or_file(page, server):
     expect(page.locator("#label")).to_be_hidden()
 
 
-def test_label_speakers_is_off_until_the_speaker_model_is_there(page, server):
+def test_label_speakers_shows_only_when_the_speaker_model_is_there(page, server):
     server.speakers_ready = False
     finish_session_with_an_app(page, server, "call")
-    expect(page.locator("#label")).to_be_disabled()
-    expect(page.locator("#label")).to_have_attribute("title", NO_SPEAKERS)
+    expect(page.locator("#toggle")).to_have_text("Start")
+    expect(page.locator("#label")).to_be_hidden()
     server.speakers_ready = True
     regain_focus(page)
+    expect(page.locator("#label")).to_be_visible()
     expect(page.locator("#label")).to_be_enabled()
-    expect(page.locator("#label")).to_have_attribute("title", "")
 
 
 def test_label_speakers_can_be_pressed_again_when_live_py_does_not_reply(page, server):
@@ -1178,9 +1182,7 @@ def test_the_dock_hint_shows_only_for_a_call_in_safari_before_it_starts(page, se
     page.select_option("#call-app", "com.example.calls")
     expect(hint).to_be_hidden()
     page.select_option("#call-app", "com.apple.Safari")
-    expect(hint).to_have_text(
-        "For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says. Here, Safari mutes you in the call."
-    )
+    expect(hint).to_have_text("In a Safari tab, Safari mutes you in the call. Use Verbatim from the Dock instead.")
     expect(hint).to_be_visible()
     page.click("#mode-choice label:has(input[value=listen])")
     expect(hint).to_be_hidden()
@@ -1188,6 +1190,11 @@ def test_the_dock_hint_shows_only_for_a_call_in_safari_before_it_starts(page, se
     expect(hint).to_be_visible()
     start_session(page)
     expect(hint).to_be_hidden()
+    expect(page.locator("#transcript .word:not(.live)")).not_to_have_count(0)
+    page.click("#toggle")
+    expect(page.locator("#toggle")).to_have_text("Start")
+    expect(page.locator("#mode-choice")).to_be_visible()
+    expect(hint).to_be_hidden()  # the call is over
 
 
 def test_the_dock_icon_loads(page, server):

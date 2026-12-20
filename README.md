@@ -29,11 +29,13 @@ When the terminal says "Ready", open `http://localhost:8778` in your browser, or
 - Listen records an app only, such as Safari playing a video or a podcast app. The microphone is not used. You still hear the app as normal.
 - File transcribes a recording. See [Transcribe a file in the page](#transcribe-a-file-in-the-page).
 
-Call and Listen need a helper, which you build once (step 3 in [SETUP.md](SETUP.md)). Until then only Me and File can be picked. The page remembers your last choice.
+Call and Listen need a helper, which you build once (step 3 in [SETUP.md](SETUP.md)). The page remembers your last choice.
 
 Tick "Remove filler words" before you press Start or Transcribe to drop words such as "um" and "you know", and words said twice. It applies to that session only.
 
 Ctrl+Shift+S presses Start or Stop, anywhere on the page, including while you type notes. In File, it presses Transcribe. It does nothing while the button is greyed out.
+
+The page shows only what you have set up. To see what else there is, run `uv run live.py --check`.
 
 Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, until you start the next session.
 
@@ -75,7 +77,7 @@ If several people speak in the app, press "Label speakers" above the transcript 
 - In a Call, the app's text is every paragraph marked "Them" or "Speaker 1", "Speaker 2" and so on. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
 - Label speakers before you rename them. In a Call, a paragraph with a name you gave it is kept, so that person's words would appear twice.
 - `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and three minutes.
-- It needs step 2 in [SETUP.md](SETUP.md). Until then the button is off.
+- It needs step 2 in [SETUP.md](SETUP.md). Until then the button does not show.
 - It drops filler words if "Remove filler words" is ticked when you press it.
 
 ### Ask a question about a session
@@ -84,7 +86,7 @@ When a session or a File transcript ends, the Questions panel shows beside the t
 
 What it needs and sends:
 
-- It uses the model you connected in step 4 of [SETUP.md](SETUP.md). Until there is one, "Tidy up", "Ask" and "Add file" are greyed out, and the page says why.
+- It uses the model you connected in step 4 of [SETUP.md](SETUP.md). Until there is one, the panel and "Tidy up" do not show.
 - Each question sends the transcript on the page, your notes, the files in `reference/` and any file you added. The page names the model and says where they go. The audio is never sent.
 - The panel is hidden while a session records, and nothing is sent then.
 
@@ -114,7 +116,7 @@ The panel:
 
 Pick File at the top, choose an M4A, MP3 or WAV file, then press Transcribe. You can also drop a file on the page. Each paragraph gets its time.
 
-Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and so on. It needs step 2 in [SETUP.md](SETUP.md). Until then the box is off.
+Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and so on. It needs step 2 in [SETUP.md](SETUP.md). Until then the box does not show.
 
 - A copy of the file is saved in `transcripts/` as `NAME-file.m4a` (or `.mp3`, `.wav`), beside the transcript.
 - `live.py` runs `transcribe.py` for each file, so the model loads again. Starting takes about 20 seconds. Then a 16-minute recording takes about 10 seconds, or 25 with speakers.

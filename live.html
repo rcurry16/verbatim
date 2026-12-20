@@ -164,8 +164,10 @@
   #reference-remove { padding: 0.3rem; color: var(--quiet); font-size: 1.25rem; line-height: 1; text-decoration: none; }
   .check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.95rem; color: var(--ink); }
   .check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
-  #no-helper, #dock-hint { flex-basis: 100%; margin: 0; font-size: 0.95rem; color: var(--quiet); }  /* too long to share the row, so it goes under the controls */
-  #modes[hidden] ~ :is(#no-helper, #dock-hint) { display: none; }  /* it goes with the mode switch while a session records */
+  #dock-hint { flex-basis: 100%; margin: 0; font-size: 0.95rem; color: var(--quiet); }  /* too long to share the row, so it goes under the controls */
+  #modes[hidden] ~ #dock-hint { display: none; }  /* it goes with the mode switch while a session records */
+  /* What is not set up does not show at all. SETUP.md and "live.py --check" say how to add it */
+  .no-model :is(#tidy, #questions-pane), .no-speakers :is(#label, label:has(#speakers)), #mode-choice label:has([disabled]) { display: none; }
   #activity { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; color: var(--quiet); }
   #timer { color: var(--ink); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
   .rec { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--rec); animation: pulse 1.4s infinite; }
@@ -215,8 +217,7 @@
     <button id="back" class="second" hidden>Back to my notes</button>
     <button id="tidy" class="second" hidden>Tidy up</button>
     <button id="toggle" title="Shortcut: Ctrl+Shift+S">Start</button>
-    <p id="no-helper" hidden>To record an app, run ./call_audio/build.sh in the terminal, then come back to this page.</p>
-    <p id="dock-hint" hidden>For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says. Here, Safari mutes you in the call.</p>
+    <p id="dock-hint" hidden>In a Safari tab, Safari mutes you in the call. Use Verbatim from the Dock instead.</p>
   </div>
   <p id="status-row"><span id="status" role="status"></span><button class="plain" id="reveal" hidden>Show in Finder</button></p>
 </header>
@@ -524,24 +525,20 @@ async function chooseReference() {
 function showReference(chosen) {
   reference = chosen;
   $("reference-name").textContent = chosen ? chosen.name : "Add file";
-  $("reference-pick").title = model === null ? NO_MODEL
-    : chosen ? chosen.name : "Add a .md or .txt file to answer from. It is sent with each question you ask.";
+  $("reference-pick").title = chosen ? chosen.name : "Add a .md or .txt file to answer from. It is sent with each question you ask.";
   $("reference-remove").hidden = !chosen;
 }
 
-// Tidy up, the question box and the file all need a model. Null if there is none, and undefined until live.py has said.
-// Only a clear "none" turns them off, so a slow reply never locks anyone out. A press then says what is wrong.
-const NO_MODEL = "To tidy up or ask questions, connect a model. Follow step 4 in SETUP.md, then start live.py again.";
+// Tidy up and the questions need a model. Null if there is none, and undefined until live.py has said.
+// Only a clear "none" hides them, so a slow reply never locks anyone out. A press then says what is wrong.
 let model;
 
 function showModel() {
-  const off = model === null;
-  $("tidy").disabled = off || $("modes").disabled;  // the mode switch is off while the page is busy
-  $("tidy").title = off ? NO_MODEL : model ? `Uses ${model.name}. Sends the transcript and your notes to ${model.place}.` : "";
-  $("ask").disabled = off;
-  $("ask-note").textContent = off ? NO_MODEL
-    : `Ask sends the transcript, your notes and any reference files to ${model ? `${model.name}, through ${model.place}` : "the model you connected"}. It can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.`;
-  $("reference").disabled = off;
+  document.body.classList.toggle("no-model", model === null);
+  $("tidy").disabled = $("modes").disabled;  // the mode switch is off while the page is busy
+  $("tidy").title = model ? `Uses ${model.name}. Sends the transcript and your notes to ${model.place}.` : "";
+  $("ask-note").textContent =
+    `Ask sends the transcript, your notes and any reference files to ${model ? `${model.name}, through ${model.place}` : "the model you connected"}. It can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.`;
   showReference(reference);
 }
 
@@ -578,7 +575,7 @@ function addItem(question) {
 
 async function askQuestion() {
   const typed = $("question").value, question = typed.trim();
-  if (!question || $("ask").disabled) return;
+  if (!question) return;
   $("question").value = "";  // so a second press cannot send it twice
   const failed = await requestAnswer(question);
   // After a failure the question comes back, so it can be sent again, unless another has been typed since
@@ -776,8 +773,8 @@ async function tidyUp() {
 let canLabel = false;
 
 function showLabel() {
-  $("label").disabled = speakersReady === false || $("modes").disabled;  // the mode switch is off while the page is busy
-  $("label").title = speakersReady === false ? NO_SPEAKERS : "";
+  document.body.classList.toggle("no-speakers", speakersReady === false);
+  $("label").disabled = $("modes").disabled;  // the mode switch is off while the page is busy
 }
 
 async function labelSpeakers() {
@@ -941,7 +938,6 @@ async function loadSpeakers() {
   } catch {}  // leave labelling off
   $("speakers").disabled = !ready;
   $("speakers").checked = ready && localStorage.getItem("speakers") === "1";
-  $("speakers").parentElement.title = speakersReady === false ? NO_SPEAKERS : "";
   showLabel();
   if (!$("modes").disabled) showMode();  // a busy page keeps its button text
 }
@@ -1175,7 +1171,6 @@ function finish() {
 // The choices are kept for the next visit. Call and Listen need the CallAudio helper, so they start disabled.
 const modeInput = mode => [...document.querySelectorAll("input[name=mode]")].find(input => input.value === mode);
 const chosenMode = () => document.querySelector("input[name=mode]:checked").value;
-const NO_SPEAKERS = "To label speakers, follow step 2 in SETUP.md, then come back to this page.";
 const EMPTY = {
   me: ["Press Start and talk",
        "Your words appear here as you speak. The text and audio are saved on this Mac, in the transcripts folder."],
@@ -1184,18 +1179,19 @@ const EMPTY = {
   listen: ["Press Start, then play the sound",
            "The app's words appear here. You still hear it as normal. The microphone is not used."],
   file: ["Choose a recording, then press Transcribe",
-         "M4A, MP3 and WAV files work. You can also drop one on this page. Times are always added. Label speakers names each voice, and takes about twice as long."],
+         "M4A, MP3 and WAV files work. You can also drop one on this page. Times are always added."],
 };
 
 function showMode() {
   const mode = chosenMode();
   $("source").hidden = mode === "me" || mode === "file";
   $("file-source").hidden = mode !== "file";
-  $("dock-hint").hidden = !(inSafariTab && mode === "call" && $("call-app").value === "com.apple.Safari");
+  $("dock-hint").hidden = !(inSafariTab && !$("empty").hidden && mode === "call" && $("call-app").value === "com.apple.Safari");
   if (!session) $("toggle").textContent = mode === "file" ? "Transcribe" : "Start";
   const [title, text] = EMPTY[mode];
   $("empty-title").textContent = title;
-  $("empty-text").textContent = mode === "file" && speakersReady === false ? `${text} ${NO_SPEAKERS}` : text;
+  const labels = mode === "file" && speakersReady !== false;
+  $("empty-text").textContent = labels ? `${text} Label speakers names each voice, and takes about twice as long.` : text;
 }
 
 async function loadApps() {
@@ -1211,7 +1207,6 @@ async function loadApps() {
   const chosen = select.value || localStorage.getItem("app");
   const built = Boolean(apps);  // null until call_audio/build.sh has been run
   modeInput("call").disabled = modeInput("listen").disabled = !built;
-  $("no-helper").hidden = built;
   // File needs no helper, so it is kept even when Call and Listen are off
   const saved = modeInput(localStorage.getItem("mode"));
   (saved && !saved.disabled ? saved : modeInput("me")).checked = true;
