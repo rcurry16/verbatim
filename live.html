@@ -1,0 +1,1313 @@
+<!DOCTYPE html>
+<!-- Microphone capture and word matching adapted from https://github.com/simonw/cohere-transcribe-ui
+     (Apache 2.0, see LICENSE-cohere-transcribe-ui). The layout and the rest are new. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verbatim</title>
+<!-- The tab icon is drawn here. Safari's Add to Dock did not use it, so icon.png is the same drawing for that. The indigo square shows on light and dark tabs alike -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234338ca'/%3E%3Cpath d='M9 13v6M16 8v16M23 12v8' stroke='%23fff' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f9fafb; --bar: #ffffff; --ink: #18212b; --quiet: #5c6875; --unsure: #74808d;
+    --line: #dde2e7; --accent: #4338ca; --on-accent: #ffffff; --flash: #e0e7ff; --rec: #c62828;
+    --speaker-1: var(--accent); --speaker-2: #0f6e66; --speaker-3: #8a5108; --speaker-4: #2f6f14; --speaker-5: #b4234f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #12171d; --bar: #1a2129; --ink: #e9edf1; --quiet: #9aa6b2; --unsure: #8b97a3;
+      --line: #2c3640; --accent: #a5b4fc; --on-accent: #0b1218; --flash: #312e81; --rec: #ef6b6b;
+      --speaker-2: #5fd3c4; --speaker-3: #f2b35c; --speaker-4: #9bd46a; --speaker-5: #f28bab;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--page); color: var(--ink);
+         font: 16px/1.5 system-ui, sans-serif; }
+  main { flex: 1; min-height: 0; overflow: auto; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  #empty { max-width: 44rem; margin: 0 auto; padding: 22vh 1.5rem 3rem; }
+  #empty h1 { margin: 0 0 0.5rem; font-size: 2.25rem; line-height: 1.2; font-weight: 650; letter-spacing: -0.02em; }
+  #empty p { margin: 0; max-width: 32rem; color: var(--quiet); font-size: 1.1rem; }
+  #empty #wordmark { margin-bottom: 0.75rem; color: var(--accent); font-weight: 650; letter-spacing: 0.02em; }
+
+  #panes { height: 100%; display: flex; }
+  :where(#panes) > section { flex: 2 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 1.75rem 2rem 1.25rem; }
+  #panes h2 { margin: 0 0 0.9rem; font-size: 1rem; font-weight: 650; }
+  #notes-pane { display: flex; flex-direction: column; background: var(--bar); }
+  #fold-notes, #fold-claude { font-size: 1.4rem; line-height: 1; }
+  /* A folded pane shrinks to a strip with the button that opens it again */
+  #panes > section.folded { flex: none; width: 3.25rem; padding-inline: 0; align-items: center; }
+  .folded > :not(.pane-head), .folded h2 { display: none; }
+  #notes { flex: 1; min-height: 0; width: 100%; padding: 0; border: 0; outline: 0; resize: none; background: none;
+           color: inherit; font: inherit; font-size: 1.1rem; line-height: 1.7; caret-color: var(--accent); }
+  #notes::placeholder { color: var(--unsure); opacity: 1; }
+  #notes-status { margin: 0 0 0.9rem; font-weight: 650; color: var(--accent); }
+  #notes-status:empty { display: none; }
+  /* The scroll padding keeps a paragraph that is played clear of the player, which sticks above the pane's own padding */
+  #transcript-pane { flex-grow: 3; display: flex; flex-direction: column; border-left: 1px solid var(--line); scroll-padding: 1rem 0 6.5rem; }
+  #transcript { flex: 1 0 auto; }  /* so the wave and player stay at the bottom of the pane, not under the last paragraph */
+  .pane-head { display: flex; justify-content: space-between; align-items: baseline; }
+
+  /* Only the items scroll, so the question box stays in view */
+  #claude-pane { flex: none; width: clamp(18rem, 27vw, 26rem); display: flex; flex-direction: column; padding-inline: 1.25rem;
+                 overflow: hidden; border-left: 1px solid var(--line); background: var(--bar); }
+  #claude-pane h2 { margin-bottom: 0.5rem; }
+  #ask-area { flex: none; padding-bottom: 0.9rem; border-bottom: 1px solid var(--line); }
+  #ask-row { display: flex; align-items: flex-end; gap: 0.6rem; }
+  #question { flex: 1; min-width: 0; max-height: 8rem; padding: 0.45rem 0.8rem; border: 1px solid var(--line); border-radius: 8px;
+              resize: none; field-sizing: content; background: var(--page); color: inherit; font: inherit; }
+  #question::placeholder { color: var(--unsure); opacity: 1; }
+  #ask-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 1rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--quiet); }
+  #cost { margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--quiet); }
+  #cost:empty, .files:empty { display: none; }
+  /* keepPlace() holds the list still. Not every browser does it alone, so it is off where one does */
+  #items { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; margin-inline: -1.25rem; padding: 0 1.25rem; }
+  .item { padding: 0.9rem 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+  .item:last-child { border-bottom: 0; }
+  .item header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 0.75rem; }
+  .item h3 { margin: 0; color: var(--accent); font-size: 0.9rem; font-weight: 650; }
+  .when, .files { font-size: 0.85rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .item p { margin: 0.35rem 0 0; }
+  .asked { font-size: 0.9rem; color: var(--quiet); white-space: pre-wrap; }
+  .said { font-size: 1.1rem; white-space: pre-wrap; }
+
+  #draft { max-width: 42rem; margin: 0 auto; }
+  #draft h1 { margin: 0 0 0.5rem; font-size: 1.75rem; line-height: 1.2; font-weight: 650; letter-spacing: -0.02em; }
+  #draft > p { margin: 0 0 1.25rem; color: var(--quiet); }
+  #draft > #summary { margin-bottom: 2rem; color: var(--ink); font-size: 1.2rem; }
+  #draft ul { margin: 0 0 2rem; padding: 0; list-style: none; }
+  #draft li { display: flex; gap: 0.7rem; align-items: baseline; padding: 0.35rem 0; font-size: 1.1rem; }
+  #draft li > span:first-child { flex: 1; min-width: 0; overflow-wrap: break-word; }
+  #draft b { color: var(--accent); font-weight: 650; }
+  .mark { font-size: 0.85rem; font-weight: 650; white-space: nowrap; }
+
+  .paragraph { margin: 0 0 1.5rem; padding-left: 1rem; border-left: 3px solid transparent; }
+  .paragraph.playing { border-left-color: var(--accent); }
+  .paragraph.found { border-radius: 8px; background: var(--flash); box-shadow: 0 0 0 0.5rem var(--flash); }
+  .paragraph header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; }
+  .paragraph p { margin: 0; max-width: 44rem; font-size: 1.35rem; line-height: 1.55; overflow-wrap: break-word; }
+  .paragraph .gap { margin: 0 0 0.6rem; font-size: 0.8rem; color: var(--quiet); }
+  .pill { padding: 0.05rem 0.6rem; border: 1.5px solid currentColor; border-radius: 999px; color: var(--who);
+          font-size: 0.8rem; font-weight: 650; white-space: nowrap; }
+  button.at { min-width: 0; padding: 0; border: 0; background: none; color: var(--quiet); font-size: 0.85rem;
+              font-weight: inherit; font-variant-numeric: tabular-nums; }
+  button.at:disabled { opacity: 1; }
+  button.at:enabled:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  .word { border-radius: 4px; transition: color 0.4s; }
+  .word.live { color: var(--unsure); }
+  .word.added { animation: appear 0.25s ease-out; }
+  .word.changed { animation: flash 1.4s ease-out; }
+  @keyframes appear { from { opacity: 0; } }
+  @keyframes flash { 0%, 30% { background: var(--flash); } }
+
+  /* The wave while recording, then the player, float at the bottom of the transcript */
+  #dock { position: sticky; bottom: 1.25rem; width: min(40rem, 100%); margin: 1rem auto 0; padding: 0.5rem 0.9rem 0.5rem 0.5rem;
+          border: 1px solid var(--line); border-radius: 999px; background: var(--bar); box-shadow: 0 6px 24px #0002; }
+  #dock:has(> #wave[hidden]):has(> #player[hidden]) { display: none; }
+  #wave { display: block; width: 100%; height: 2.5rem; }
+  #player { display: flex; align-items: center; gap: 0.8rem; }
+  #play { flex: none; width: 2.4rem; height: 2.4rem; min-width: 0; padding: 0; border-radius: 50%; font-size: 0.85rem; }
+  #track { position: relative; flex: 1; height: 1.6rem; border-radius: 6px; background: var(--line); overflow: hidden; cursor: pointer; }
+  #track b { position: absolute; top: 25%; bottom: 25%; min-width: 2px; border-radius: 3px; background: var(--who); }
+  #track i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
+  #player-time { font-size: 0.9rem; color: var(--quiet); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #speed { padding: 0.25rem 0.4rem; font-size: 0.85rem; }
+
+  #top { background: var(--bar); border-bottom: 1px solid var(--line); }
+  #top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; padding: 0.6rem 1.5rem; }
+  #top-row .grow { flex: 1; }
+  #toggle { margin-left: auto; }  /* far right on its row, also when a narrow window wraps the bar */
+  #tidy-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.75rem; }  /* both as wide as the wider */
+  #tidy-buttons button { min-width: 8rem; }  /* so "Tidying" doesn't shrink them */
+  #status-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0; padding: 0 1.5rem 0.6rem;
+                font-size: 0.95rem; color: var(--quiet); }
+  #status-row:has(> #status:empty) { display: none; }
+  button, select { font: inherit; border-radius: 8px; padding: 0.6rem 1.1rem; cursor: pointer; }
+  button { min-width: 6.5rem; border: 2px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 650; }
+  button.second { background: transparent; color: var(--accent); }
+  button.running { border-color: var(--rec); background: var(--rec); color: var(--on-accent); }
+  button.small { min-width: 0; padding: 0.45rem 0.8rem; border: 1px solid var(--line); background: none; color: var(--ink);
+                 font-weight: 500; font-size: 0.95rem; }
+  button.plain { min-width: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: inherit;
+                 text-decoration: underline; text-underline-offset: 3px; }
+  button.time { min-width: 0; padding: 0.1rem 0.45rem; border: 1px solid var(--line); border-radius: 6px; background: none;
+                color: var(--accent); font-size: 0.85rem; font-weight: inherit; font-variant-numeric: tabular-nums; }
+  button.time:hover, button.time[aria-pressed=true] { background: var(--flash); color: var(--ink); }
+  select { max-width: 18rem; border: 1px solid var(--line); background: var(--page); color: var(--ink); padding-inline: 0.75rem; }
+  button:disabled, select:disabled { opacity: 0.55; cursor: default; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .meter { display: none; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--quiet); }
+  .meter i { display: block; width: 5rem; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .meter b { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform 0.1s; }
+
+  #modes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+  #mode-choice { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--line); }
+  #mode-choice label { position: relative; padding: 0.4rem 0.95rem; border-radius: 7px; color: var(--quiet); cursor: pointer; }
+  #mode-choice input { position: absolute; opacity: 0; pointer-events: none; }
+  #mode-choice label:has(:checked) { background: var(--bar); color: var(--ink); font-weight: 650; box-shadow: 0 1px 2px #0003; }
+  #mode-choice label:has(:disabled) { opacity: 0.55; cursor: default; }
+  #mode-choice label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #source, #file-source { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; font-size: 0.95rem; color: var(--quiet); }
+  #file-pick, #reference-pick { position: relative; max-width: 22rem; padding: 0.45rem 0.8rem; border: 1px dashed var(--quiet); border-radius: 8px;
+               overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  #file-pick input, #reference-pick input { position: absolute; opacity: 0; pointer-events: none; }
+  #file-pick:has(:focus-visible), #reference-pick:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #reference-pick:has(:disabled) { opacity: 0.55; cursor: default; }
+  #reference-source { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
+  #reference-pick { max-width: 14rem; padding: 0.2rem 0.6rem; }
+  #source { gap: 0.4rem; }
+  #call-app { max-width: 10rem; }  /* a long app name must not push Start to a second row */
+  #reference-remove { padding: 0.3rem; color: var(--quiet); font-size: 1.25rem; line-height: 1; text-decoration: none; }
+  .check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.95rem; color: var(--ink); }
+  .check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
+  #no-helper, #dock-hint { flex-basis: 100%; margin: 0; font-size: 0.95rem; color: var(--quiet); }  /* too long to share the row, so it goes under the controls */
+  #modes[hidden] ~ :is(#no-helper, #dock-hint) { display: none; }  /* it goes with the mode switch while a session records */
+  #activity { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; color: var(--quiet); }
+  #timer { color: var(--ink); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+  .rec { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--rec); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  body.dropping main { outline: 3px dashed var(--accent); outline-offset: -0.75rem; }
+
+  /* The panes stack. Each keeps a usable height, so the page scrolls if they do not all fit */
+  @media (width < 60rem) {
+    #panes { flex-direction: column; }
+    :where(#panes) > section { min-height: 12rem; padding: 1.5rem 1.25rem; }
+    #transcript-pane { border-left: 0; border-top: 1px solid var(--line); }
+    #claude-pane { flex: 3 1 0; width: auto; min-height: 24rem; border-left: 0; border-top: 1px solid var(--line); }
+    #panes > section.folded { flex: none; width: auto; min-height: 0; padding-block: 0.5rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .word, .word.added, .meter b, .rec { animation: none; transition: none; }
+    #wave { display: none; }
+    #dock:has(> #player[hidden]) { display: none; }
+    .meter { display: flex; }
+  }
+</style>
+</head>
+<body>
+<header id="top">
+  <div id="top-row">
+    <fieldset id="modes">
+      <legend class="visually-hidden">Record</legend>
+      <div id="mode-choice">
+        <label><input type="radio" name="mode" value="me" checked>Me</label>
+        <label><input type="radio" name="mode" value="call" disabled>Call</label>
+        <label><input type="radio" name="mode" value="listen" disabled>Listen</label>
+        <label><input type="radio" name="mode" value="file">File</label>
+      </div>
+      <label id="source" hidden>App <select id="call-app"></select></label>
+      <div id="file-source" hidden>
+        <label id="file-pick"><input type="file" id="file" accept=".m4a,.mp3,.wav"><span id="file-name">Choose a file</span></label>
+        <label class="check"><input type="checkbox" id="speakers" disabled> Label speakers</label>
+      </div>
+      <label class="check"><input type="checkbox" id="clean"> Remove filler words</label>
+    </fieldset>
+    <span id="activity" hidden><span class="rec" id="rec"></span><span id="timer">00:00</span><span id="activity-text"></span></span>
+    <span class="meter" id="mic-meter" hidden>Mic <i><b id="mic-level"></b></i></span>
+    <span class="meter" id="call-meter" hidden><span id="call-name"></span> <i><b id="call-level"></b></i></span>
+    <span class="grow"></span>
+    <button id="copy-transcript" class="small" hidden>Copy transcript</button>
+    <button id="copy" class="small" hidden>Copy notes</button>
+    <button id="back" class="second" hidden>Back to my notes</button>
+    <span id="tidy-buttons" hidden>
+      <button id="tidy-local" class="second">Local tidy</button><button id="tidy-claude" class="second">Claude tidy</button>
+    </span>
+    <button id="toggle" title="Shortcut: Ctrl+Shift+S">Start</button>
+    <p id="no-helper" hidden>To record an app, run ./call_audio/build.sh in the terminal, then come back to this page.</p>
+    <p id="dock-hint" hidden>For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says. Here, Safari mutes you in the call.</p>
+  </div>
+  <p id="status-row"><span id="status" role="status"></span><button class="plain" id="reveal" hidden>Show in Finder</button></p>
+</header>
+<main>
+  <div id="empty">
+    <p id="wordmark">Verbatim</p>
+    <h1 id="empty-title">Press Start and talk</h1>
+    <p id="empty-text">Your words appear here as you speak. The text and audio are saved on this Mac, in the transcripts folder.</p>
+  </div>
+  <div id="panes" hidden>
+    <section id="notes-pane" aria-labelledby="notes-title">
+      <div class="pane-head">
+        <h2 id="notes-title">Your notes</h2>
+        <button class="plain" id="fold-notes" aria-label="Hide notes" aria-expanded="true">«</button>
+      </div>
+      <p id="notes-status" role="status"></p>
+      <textarea id="notes" aria-labelledby="notes-title" placeholder="Type rough points as you talk.&#10;&#10;Start a line with Context: to say what this is, such as who it is with." autocomplete="off"></textarea>
+    </section>
+    <section id="draft-pane" aria-labelledby="draft-title" hidden>
+      <div id="draft">
+        <h1 id="draft-title"></h1>
+        <p>This is a draft. <span id="draft-writer"></span> wrote it and can make mistakes. Click a time to hear where a point came from.</p>
+        <p id="summary"></p>
+        <div id="topics"></div>
+        <button class="plain" id="show-transcript">Show the transcript</button>
+      </div>
+    </section>
+    <section id="transcript-pane" aria-labelledby="transcript-title">
+      <div class="pane-head">
+        <h2 id="transcript-title">Transcript</h2>
+        <button class="small" id="label" hidden>Label speakers</button>
+        <button class="plain" id="hide-transcript" hidden>Close</button>
+      </div>
+      <div id="transcript"></div>
+      <div id="dock">
+        <canvas id="wave" aria-hidden="true" hidden></canvas>
+        <div id="player" hidden>
+          <button id="play" aria-label="Play">▶</button>
+          <div id="track" role="slider" tabindex="0" aria-label="Position in the recording" aria-valuemin="0"></div>
+          <span id="player-time">0:00 / 0:00</span>
+          <select id="speed" aria-label="Speed">
+            <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+          </select>
+        </div>
+      </div>
+    </section>
+    <section id="claude-pane" aria-labelledby="claude-title">
+      <div class="pane-head">
+        <h2 id="claude-title">From Claude</h2>
+        <button class="plain" id="fold-claude" aria-label="Hide From Claude" aria-expanded="true">»</button>
+      </div>
+      <div id="ask-area">
+        <div id="ask-row">
+          <textarea id="question" rows="1" aria-label="Your question" aria-describedby="ask-note" placeholder="Ask about this session" autocomplete="off"></textarea>
+          <button class="small" id="ask">Ask</button>
+        </div>
+        <div id="ask-foot">
+          <span id="reference-source">
+            <label id="reference-pick"><input type="file" id="reference" accept=".md,.txt"><span id="reference-name"></span></label>
+            <button class="plain" id="reference-remove" aria-label="Remove the file" title="Remove the file" hidden>×</button>
+          </span>
+          <span id="ask-note"></span>
+        </div>
+        <p id="cost"></p>
+      </div>
+      <div id="items" role="log" aria-labelledby="claude-title"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+// The file is "transcript" or "tidy" when the text says one was saved, so "Show in Finder" sits beside it
+function setStatus(text, file = "") {
+  if ($("status").textContent !== text) $("status").textContent = text;
+  $("reveal").hidden = !file;
+  $("reveal").dataset.file = file;
+}
+
+async function showInFinder() {
+  try {
+    const query = new URLSearchParams({name: notesName, file: $("reveal").dataset.file});
+    const response = await fetch(`/reveal?${query}`, {method: "POST", signal: AbortSignal.timeout(5000)});
+    // The button stays after a failure, so it can be pressed again
+    if (!response.ok) setStatus(`Could not show the file. ${await response.text()}`, $("reveal").dataset.file);
+  } catch {
+    setStatus("Could not show the file, because live.py did not reply. Check it is running in the terminal, then try again.", $("reveal").dataset.file);
+  }
+}
+
+// ---- Tab title ----
+// During a call the page often sits in a background tab, so the tab says what is running.
+// The browser slows timers in a background tab. So the title is also set as audio and messages arrive.
+const TITLE = document.title;
+let job = "";  // what a busy page is doing, when it is not recording
+
+function showTitle() {
+  const recording = session?.opened && !session.stopping;
+  const doing = recording ? `🔴 ${formatTime((Date.now() - session.started) / 1000)}` : job && `${job} -`;
+  const title = doing ? `${doing} ${TITLE}` : TITLE;
+  if (document.title !== title) document.title = title;
+}
+
+// ---- Loudness ----
+// Each voice is a few curves that flow along and swell with its loudness. It is flat in silence.
+// The plain meters replace the wave when the Mac is set to reduce motion.
+const voices = {
+  "call-level": {colour: "--quiet", speed: -2.6, level: 0, height: 0},
+  "mic-level": {colour: "--accent", speed: 3.2, level: 0, height: 0},
+};
+const CURVES = [
+  {waves: 2.5, size: 1, opacity: 1, width: 2.5},
+  {waves: 3.7, size: 0.65, opacity: 0.5, width: 1.5},
+  {waves: 1.6, size: -0.45, opacity: 0.3, width: 1.5},
+];
+
+function setLevel(id, level) {
+  voices[id].level = level;
+  $(id).style.transform = `scaleX(${Math.min(1, level * 3)})`;
+}
+
+function drawWave(seconds, elapsed) {
+  const canvas = $("wave"), pen = canvas.getContext("2d"), styles = getComputedStyle(canvas);
+  const width = canvas.clientWidth, middle = canvas.clientHeight / 2;
+  canvas.width = width * devicePixelRatio;  // also clears the last frame
+  canvas.height = canvas.clientHeight * devicePixelRatio;
+  pen.scale(devicePixelRatio, devicePixelRatio);
+  for (const [id, voice] of Object.entries(voices)) {
+    if ($(id).closest(".meter").hidden) continue;
+    const target = Math.min(1, 1.4 * Math.sqrt(Math.max(0, voice.level - 0.01)));
+    const settle = target > voice.height ? 0.06 : 0.25;  // rise fast, fall gently
+    voice.height += (target - voice.height) * (1 - Math.exp(-elapsed / settle));
+    pen.strokeStyle = styles.getPropertyValue(voice.colour);
+    for (const curve of CURVES) {
+      pen.globalAlpha = curve.opacity;
+      pen.lineWidth = curve.width;
+      pen.beginPath();
+      for (let x = 0; x <= width + 3; x += 3) {
+        const across = x / width, taper = Math.sin(Math.PI * Math.min(1, across)) ** 2;
+        const swing = Math.sin(2 * Math.PI * curve.waves * across - voice.speed * curve.waves * seconds);
+        pen.lineTo(x, middle + swing * taper * curve.size * voice.height * (middle - 3));
+      }
+      pen.stroke();
+    }
+  }
+}
+
+function runWave() {
+  let last = performance.now();
+  const frame = now => {
+    if (!session) return;
+    if ($("wave").clientWidth) drawWave(now / 1000, Math.max(0, now - last) / 1000);
+    last = now;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+function formatTime(seconds) {
+  const pad = n => String(Math.floor(n)).padStart(2, "0");
+  const short = `${pad(seconds / 60 % 60)}:${pad(seconds % 60)}`;
+  return seconds >= 3600 ? `${pad(seconds / 3600)}:${short}` : short;
+}
+
+// ---- Transcript ----
+// Each update is matched against the words on screen, so unchanged words stay put,
+// corrected words flash and new words fade in.
+const bare = word => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+let views = new Map();
+
+function align(oldWords, newWords) {
+  const a = oldWords.map(bare), b = newWords.map(bare), n = a.length, m = b.length;
+  const best = Array.from({length: n + 1}, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      best[i][j] = a[i] === b[j] ? best[i + 1][j + 1] + 1 : Math.max(best[i + 1][j], best[i][j + 1]);
+  const matches = new Array(m).fill(-1);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (a[i] === b[j]) matches[j++] = i++;
+    else if (best[i + 1][j] >= best[i][j + 1]) i++;
+    else j++;
+  }
+  return matches;
+}
+
+function wordElement(kind) {
+  const el = document.createElement("span");
+  el.className = "word " + kind;
+  el.addEventListener("animationend", () => el.classList.remove("added", "changed"));
+  return el;
+}
+
+function matchWords(oldWords, newTexts) {
+  const matches = align(oldWords.map(w => w.text), newTexts);
+  let previous = -1, replaced = 0;
+  return newTexts.map((text, j) => {
+    if (matches[j] >= 0) {
+      previous = matches[j];
+      return {text, el: oldWords[previous].el};
+    }
+    if (j === 0 || matches[j - 1] >= 0) {
+      const next = matches.slice(j + 1).find(i => i >= 0) ?? oldWords.length;
+      replaced = next - previous - 1;
+    }
+    return {text, el: wordElement(replaced-- > 0 ? "changed" : "added")};
+  });
+}
+
+function setWords(view, paragraph) {
+  if (view.final === paragraph.final && view.live === paragraph.live) return;
+  view.final = paragraph.final; view.live = paragraph.live;
+  const split = text => text.split(/\s+/).filter(Boolean);
+  const committed = split(paragraph.final), texts = [...committed, ...split(paragraph.live)];
+  let same = 0;
+  while (same < texts.length && view.words[same]?.text === texts[same]) same++;
+  view.words = [...view.words.slice(0, same), ...matchWords(view.words.slice(same), texts.slice(same))];
+  let current = view.text.firstChild;
+  view.words.forEach(({text, el}, i) => {
+    if (el.textContent !== text + " ") el.textContent = text + " ";
+    el.classList.toggle("live", i >= committed.length);
+    if (current === el) current = current.nextSibling;
+    else view.text.insertBefore(el, current);
+  });
+  while (current) { const next = current.nextSibling; current.remove(); current = next; }
+}
+
+// You and Speaker 1 share the accent colour, Them and Speaker 2 the next, and so on.
+// A call with its speakers labelled has You as well, so its numbered speakers start at the second colour.
+let youShown = false;
+function speakerColour(speaker) {
+  if (speaker === "You") return "var(--speaker-1)";
+  const number = speaker === "Them" ? 2 : Number(speaker.match(/\d+$/)?.[0] ?? 1);
+  // With You shown, the numbered speakers share the other four colours, so none of them takes the colour of You
+  return `var(--speaker-${youShown && speaker !== "Them" ? (number - 1) % 4 + 2 : (number - 1) % 5 + 1})`;
+}
+
+function createView(paragraph) {
+  const gap = make("p", "gap"), header = make("header", ""), text = make("p", "");
+  const time = make("button", "at", formatTime(paragraph.start));
+  time.setAttribute("aria-label", `Play from ${formatTime(paragraph.start)}`);
+  time.disabled = !player;
+  time.onclick = () => playFrom(paragraph.start);
+  if (paragraph.speaker) {
+    const pill = make("span", "pill", paragraph.speaker);
+    pill.style.setProperty("--who", speakerColour(paragraph.speaker));
+    header.append(pill);
+  }
+  header.append(time);
+  const el = make("article", "paragraph", gap, header, text);
+  return {el, gap, text, paragraph, words: [], final: "", live: ""};
+}
+
+// A pause of this many seconds or more is shown between paragraphs
+const LONG_PAUSE = 20;
+
+function describePause(seconds) {
+  return seconds < 120 ? `Quiet for ${Math.round(seconds)} s` : `Quiet for ${Math.round(seconds / 60)} min`;
+}
+
+function showParagraphs(paragraphs) {
+  youShown = paragraphs.some(paragraph => paragraph.speaker === "You");
+  const pane = $("transcript-pane"), atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 160;
+  const next = new Map();
+  let position = $("transcript").firstChild, before = null;
+  for (const paragraph of paragraphs) {
+    let key = paragraph.speaker + paragraph.start;
+    while (next.has(key)) key += "+";  // an edited file can repeat a time
+    const view = views.get(key) ?? createView(paragraph);
+    next.set(key, view);
+    view.paragraph = paragraph;
+    setWords(view, paragraph);
+    // A draft's paragraphs come from the saved file, which has no end times, so they show no pauses
+    const pause = before && before.end > before.start ? paragraph.start - before.end : 0;
+    view.gap.textContent = pause >= LONG_PAUSE ? describePause(pause) : "";
+    view.gap.hidden = !view.gap.textContent;
+    before = paragraph;
+    if (position === view.el) position = position.nextSibling;
+    else $("transcript").insertBefore(view.el, position);
+  }
+  for (const [key, view] of views) if (!next.has(key)) view.el.remove();
+  views = next;
+  if (atBottom) pane.scrollTop = pane.scrollHeight;
+  if (player) drawTrack();
+}
+
+// ---- From Claude ----
+// The question box asks the user's own question about a finished session. It sends the transcript, their notes and any files
+// to Anthropic, and shows Claude's answer as it is written. Each question adds an item to the panel, and items stay until the
+// next session. The panel is hidden while a session records.
+// live.py adds each answer to the session's Claude record, so the request names the session.
+// live.py stops Claude after 30 seconds, so no reply by ANSWER_WAIT means live.py itself is stuck.
+const ANSWER_WAIT = 40000;
+const STOPPED_MARK = "\x1e";  // live.py sends this before the reason an answer stopped part way
+let answers = new AbortController();  // stops this session's requests when the next one starts
+// One .md or .txt file to answer from. Its text is sent with each question, and is kept only in this page.
+let reference = null;
+
+async function chooseReference() {
+  const [file] = $("reference").files;
+  $("reference").value = "";  // so choosing the same file again reads it again
+  if (!file) return;
+  if (!/\.(md|txt)$/i.test(file.name)) return setStatus("Choose a .md or .txt file for Claude to read.");
+  showReference({name: file.name, text: await file.text()});
+}
+
+function showReference(chosen) {
+  reference = chosen;
+  $("reference-name").textContent = chosen ? chosen.name : "Add file";
+  $("reference-pick").title = claudeReady === false ? NO_CLAUDE
+    : chosen ? chosen.name : "Add a .md or .txt file for Claude to read. It is sent to Anthropic with each question you ask.";
+  $("reference-remove").hidden = !chosen;
+}
+
+// Claude tidy, the question box and the file all need a sign-in or a key. Null until live.py has said whether there is
+// one. Only a clear "no" turns them off, so a slow reply never locks anyone out. A press then says what is wrong.
+const NO_CLAUDE = "To use Claude, follow step 5 in SETUP.md, then come back to this page. If you add a key to .env, start live.py again.";
+let claudeReady = null;
+
+function showClaude() {
+  const off = claudeReady === false;
+  $("tidy-claude").disabled = off || $("modes").disabled;  // the mode switch is off while the page is busy
+  $("tidy-claude").title = off ? NO_CLAUDE : "";
+  $("ask").disabled = off;
+  $("ask-note").textContent = off ? NO_CLAUDE
+    : "Ask sends the transcript, your notes and any reference files to Anthropic. Claude can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.";
+  $("reference").disabled = off;
+  showReference(reference);
+}
+
+async function loadClaude() {
+  try {
+    claudeReady = await (await fetch("/claude", {signal: AbortSignal.timeout(5000)})).json();
+  } catch {
+    claudeReady = null;
+  }
+  showClaude();
+}
+
+// Changes the items without moving the one the user is reading. At the top there is nothing to hold, so the newest shows
+function keepPlace(change) {
+  const list = $("items"), top = list.getBoundingClientRect().top;
+  const reading = list.scrollTop > 0 && [...list.children].find(item => item.getBoundingClientRect().bottom > top);
+  const before = reading && reading.getBoundingClientRect().top;
+  change();
+  if (reading) list.scrollTop += reading.getBoundingClientRect().top - before;
+}
+
+// Adds an item at the top of the panel: the question, when it was asked, Claude's answer and the files sent.
+// Returns a function that changes either of the last two
+function addItem(question) {
+  const when = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const parts = {said: make("p", "said"), files: make("p", "files")};
+  const item = make("article", "item", make("header", "", make("h3", "", "Your question"), make("span", "when", when)),
+    make("p", "asked", question), ...Object.values(parts));
+  keepPlace(() => $("items").prepend(item));
+  return changes => keepPlace(() => {
+    for (const [part, text] of Object.entries(changes)) parts[part].textContent = text;
+  });
+}
+
+async function askQuestion() {
+  const typed = $("question").value, question = typed.trim();
+  if (!question || $("ask").disabled) return;
+  $("question").value = "";  // so a second press cannot send it twice
+  const failed = await requestAnswer(question);
+  // After a failure the question comes back, so it can be sent again, unless another has been typed since
+  if (failed && !$("question").value) $("question").value = typed;
+}
+
+// Says whether the answer failed or was cut short
+async function requestAnswer(question) {
+  const {signal} = answers;
+  const update = addItem(question);
+  $("claude-pane").scrollIntoView({block: "nearest"});  // in a narrow window the panel can be below the edge
+  const show = said => update({said});
+  const transcript = [...views.values()].map(({paragraph: {speaker, final, live}}) =>
+    `${speaker ? speaker + ": " : ""}${`${final} ${live}`.trim()}`).join("\n");
+  let answer = "", stopped = true;
+  show("Claude is reading the transcript…");
+  try {
+    const response = await fetch(`/answer?name=${notesName}`, {
+      method: "POST", body: JSON.stringify({question, transcript, notes: $("notes").value, file: reference}),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_WAIT)]),
+    });
+    const files = response.headers.get("X-Files");  // none if nothing was sent
+    if (files) update({files: `Files sent: ${JSON.parse(files).join(", ") || "none"}`});
+    if (response.ok) {
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let part = await reader.read(); !part.done; part = await reader.read()) {
+        answer += part.value;
+        show(answer.replace(STOPPED_MARK, ""));
+      }
+      stopped = answer.includes(STOPPED_MARK);
+    } else show(`Could not answer the question. ${await response.text()}`);
+  } catch {
+    if (signal.aborted) return false;  // a new session has cleared the panel
+    const problem = "Could not answer the question, because live.py did not reply. Check it is running in the terminal, then press Ask again.";
+    show(answer ? `${answer}\n\n${problem}` : problem);
+  }
+  showCost();
+  return stopped;
+}
+
+// Shows what this session's calls to Claude have cost. live.py adds them up, so Claude tidy counts too
+let costRequest = 0;
+
+async function showCost() {
+  const request = ++costRequest;
+  let cost = "not known, because live.py did not reply";
+  try {
+    const response = await fetch(`/cost?name=${notesName}`, {method: "POST", signal: AbortSignal.timeout(5000)});
+    if (response.ok) cost = await response.json();
+  } catch {}  // the line says so
+  if (request === costRequest) $("cost").textContent = `Estimated cost of this session: ${cost}`;  // a later one has newer figures
+}
+
+function clearItems() {
+  answers.abort();
+  answers = new AbortController();
+  costRequest++;
+  $("items").replaceChildren();
+  $("cost").textContent = "";
+}
+
+// ---- Notes ----
+// Each change is saved at once. Saves run one at a time, so an older one can't replace a newer one.
+let notesName = null, savedNotes = "", saving = false, retry = null;
+const notesUnsaved = () => $("notes").value !== savedNotes;
+const warnUnsaved = () => { fold("notes-pane", false); $("notes-status").textContent = "Your latest notes are not saved. The page will keep trying. You can start a new session once they are saved."; };
+
+async function saveNotes() {
+  if (saving) return;
+  saving = true;
+  try {
+    while (notesUnsaved()) {
+      const text = $("notes").value;
+      const response = await fetch(`/notes?name=${notesName}`, {method: "PUT", body: text, signal: AbortSignal.timeout(5000)});
+      if (!response.ok) throw new Error(response.statusText);
+      savedNotes = text;
+    }
+    $("notes-status").textContent = "";
+  } catch {
+    savedNotes = null;  // the failed save may still reach the file, so always send again
+    warnUnsaved();
+    clearTimeout(retry);
+    retry = setTimeout(saveNotes, 1000);
+  }
+  saving = false;
+}
+
+function openNotes(name) {
+  notesName = name;
+  canLabel = false;
+  $("empty").hidden = true;
+  $("panes").hidden = false;
+  showNotes(false);
+  $("notes").value = savedNotes = $("question").value = "";
+  $("notes").readOnly = false;
+  $("notes").focus();
+}
+
+// ---- Draft ----
+// The draft takes the place of the notes. Its points link to sentences of the transcript by position, and each
+// sentence to its paragraph, so the transcript is shown as the model read it, with any edits made to the file.
+let draft = null;
+
+// Folding hides a pane but keeps what it holds. Tidying still reads folded notes. The notes fold to the left, the panel to the right
+const FOLDS = {
+  "notes-pane": {button: "fold-notes", name: "notes", arrows: ["«", "»"]},
+  "claude-pane": {button: "fold-claude", name: "From Claude", arrows: ["»", "«"]},
+};
+
+function fold(pane, folded = !$(pane).classList.contains("folded")) {
+  const {button, name, arrows} = FOLDS[pane];
+  $(pane).classList.toggle("folded", folded);
+  $(button).textContent = arrows[Number(folded)];
+  $(button).setAttribute("aria-label", `${folded ? "Show" : "Hide"} ${name}`);
+  $(button).setAttribute("aria-expanded", String(!folded));
+}
+
+function showNotes(canTidy) {
+  $("notes-pane").hidden = false;
+  $("draft-pane").hidden = $("copy").hidden = $("back").hidden = true;
+  $("tidy-buttons").hidden = $("copy-transcript").hidden = !canTidy;
+  $("label").hidden = !(canTidy && canLabel);
+  $("toggle").classList.toggle("second", canTidy);
+  showTranscript(true);
+  $("hide-transcript").hidden = true;
+}
+
+function showTranscript(visible, line = null, button = null) {
+  if (!visible && player) pause();  // the player is in the transcript pane
+  $("transcript-pane").hidden = !visible;
+  $("hide-transcript").hidden = !visible || $("draft-pane").hidden;  // only a draft takes the transcript's place
+  $("show-transcript").hidden = visible;
+  for (const el of document.querySelectorAll("button.time")) el.setAttribute("aria-pressed", el === button);
+  [...views.values()].forEach(({el}, i) => {
+    el.classList.toggle("found", i === line);
+    if (i === line) el.scrollIntoView({block: "center"});
+  });
+}
+
+function make(tag, className, ...children) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.append(...children);
+  return el;
+}
+
+function pointElement({text, line, job, who, mark}) {
+  const el = make("li", "", make("span", "", ...(job ? [make("b", "", `${who || "To do"}: `)] : []), text));
+  if (mark) el.append(make("span", "mark", mark));
+  if (line !== null) {
+    const {start, paragraph} = draft.sentences[line], time = formatTime(start), button = make("button", "time", time);
+    button.setAttribute("aria-label", `Hear where this was said, ${time}`);
+    button.onclick = () => { showTranscript(true, paragraph, button); playFrom(start); };
+    el.append(button);
+  }
+  return el;
+}
+
+function showDraft() {
+  showParagraphs(draft.paragraphs);
+  $("draft-title").textContent = draft.title;
+  $("draft-writer").textContent = draft.writer;
+  $("summary").textContent = draft.summary;
+  $("topics").replaceChildren(...draft.topics.flatMap(({title, points}) =>
+    [make("h2", "", title), make("ul", "", ...points.map(pointElement))]));
+  $("notes-pane").hidden = $("tidy-buttons").hidden = $("copy-transcript").hidden = $("label").hidden = true;
+  $("draft-pane").hidden = $("copy").hidden = $("back").hidden = false;
+  $("draft-pane").scrollTop = 0;
+  showTranscript(false);
+}
+
+// Local tidy uses Gemma on this Mac. Claude tidy sends the transcript and notes to Anthropic.
+async function tidyUp(writer, button) {
+  setBusy(true, "Tidying");
+  const label = button.textContent;
+  button.textContent = "Tidying";
+  setStatus(writer === "claude"
+    ? "Claude is reading the transcript. It and your notes are sent to Anthropic."
+    : "Gemma is reading the transcript on this Mac. It usually takes about half a minute.");
+  try {
+    // live.py stops the model after 5 minutes, so no reply by then means live.py itself is stuck
+    const response = await fetch(`/tidy?${new URLSearchParams({name: notesName, writer})}`,
+      {method: "POST", body: $("notes").value, signal: AbortSignal.timeout(330000)});
+    if (response.ok) {
+      draft = await response.json();
+      showDraft();
+      setStatus(`Saved to ${draft.saved}`, "tidy");
+    } else setStatus(`Could not tidy up. ${await response.text()}`);
+  } catch {
+    setStatus("Could not tidy up, because live.py did not reply. Check it is running in the terminal, then try again.");
+  }
+  if (writer === "claude") showCost();  // a tidy that failed may still be billed
+  button.textContent = label;
+  setBusy(false);
+}
+
+// ---- Label speakers ----
+// After a Call or Listen, transcribe.py can transcribe the app's sound again and name each voice.
+// Its text takes the place of the app's text. What You said is kept.
+let canLabel = false;
+
+function showLabel() {
+  $("label").disabled = speakersReady === false || $("modes").disabled;  // the mode switch is off while the page is busy
+  $("label").title = speakersReady === false ? NO_SPEAKERS : "";
+}
+
+async function labelSpeakers() {
+  setBusy(true, "Labelling speakers");
+  if (player) pause();
+  setStatus("Labelling speakers. This can take a minute.");
+  try {
+    const query = new URLSearchParams({name: notesName, clean: $("clean").checked ? "1" : "0"});
+    const response = await fetch(`/label?${query}`, {method: "POST", signal: AbortSignal.timeout(FILE_WAIT)});
+    if (response.ok) {
+      const result = await response.json();
+      showParagraphs(result.paragraphs);
+      $("transcript-pane").scrollTop = 0;
+      setStatus(`Saved to ${result.saved}`, "transcript");
+    } else setStatus(await response.text());
+  } catch {
+    setStatus("Could not label the speakers, because live.py did not reply. Check it is running in the terminal, then press Label speakers again.");
+  }
+  setBusy(false);
+}
+
+async function copyDraft() {
+  try {
+    await navigator.clipboard.writeText(draft.markdown);
+    setStatus("Copied");
+  } catch {
+    setStatus(`Could not copy. The draft is in ${draft.saved}`);
+  }
+}
+
+async function copyTranscript() {
+  const clock = seconds => `[${formatTime(seconds).padStart(5, "0").padStart(8, "00:")}]`;
+  const text = [...views.values()].map(({paragraph: {speaker, start, final}}) =>
+    `${clock(start)} ${speaker ? speaker + ": " : ""}${final}`).join("\n\n");
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus("Copied the transcript");
+  } catch {
+    setStatus("Could not copy. The transcript is in the transcripts folder.");
+  }
+}
+
+// ---- Player ----
+// Plays a finished session from any time. A call has two tracks that share the session clock, so both play together.
+const TRACKS = {me: ["you"], call: ["you", "them"], listen: ["them"], file: ["file"]};
+let player = null;
+
+function openPlayer(name, mode) {
+  closePlayer();
+  const audios = TRACKS[mode].map(track => new Audio(`/audio?${new URLSearchParams({name, track})}`));
+  player = {audios, length: 0, playing: false};
+  for (const audio of audios) {
+    audio.preload = "metadata";
+    audio.playbackRate = Number($("speed").value);
+    audio.onloadedmetadata = () => {
+      player.length = Math.max(player.length, audio.duration || 0);
+      drawTrack();
+    };
+    audio.ontimeupdate = showPosition;
+    audio.onended = () => { if (audios.every(each => each.ended || each.paused)) setPlaying(false); };
+    audio.onerror = () => {
+      if (player?.audios !== audios) return;
+      closePlayer();
+      setStatus("The audio for this session is missing from the transcripts folder, so it cannot be played.");
+    };
+  }
+  for (const button of document.querySelectorAll("button.at")) button.disabled = false;
+  $("player").hidden = false;
+  drawTrack();
+}
+
+function closePlayer() {
+  if (!player) return;
+  for (const audio of player.audios) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
+  player = null;
+  $("player").hidden = true;
+  for (const button of document.querySelectorAll("button.at")) button.disabled = true;
+  for (const {el} of views.values()) el.classList.remove("playing");
+}
+
+function setPlaying(playing) {
+  player.playing = playing;
+  $("play").textContent = playing ? "❚❚" : "▶";
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+
+function position() {
+  return Math.max(...player.audios.map(audio => audio.currentTime));
+}
+
+async function play() {
+  setPlaying(true);
+  if (player.audios.every(audio => audio.ended)) for (const audio of player.audios) audio.currentTime = 0;
+  try {
+    const at = position();
+    await Promise.all(player.audios.filter(audio => !(at > audio.duration)).map(audio => audio.play()));
+  } catch {
+    setPlaying(false);
+  }
+}
+
+function pause() {
+  for (const audio of player.audios) audio.pause();
+  setPlaying(false);
+}
+
+function playFrom(seconds) {
+  if (!player) return;
+  for (const audio of player.audios) audio.currentTime = Math.min(seconds, audio.duration || seconds);
+  showPosition();
+  play();
+}
+
+function drawTrack() {
+  const length = player.length || Math.max(1, ...[...views.values()].map(({paragraph}) => paragraph.end));
+  const list = [...views.values()].map(({paragraph}) => paragraph);
+  $("track").replaceChildren(...list.map(({speaker, start, end}, i) => {
+    const block = document.createElement("b");
+    const stop = end > start ? end : list[i + 1]?.start ?? length;  // a draft has no end times
+    block.style.left = `${start / length * 100}%`;
+    block.style.width = `${Math.max(0, stop - start) / length * 100}%`;
+    block.style.setProperty("--who", speaker ? speakerColour(speaker) : "var(--accent)");
+    return block;
+  }), document.createElement("i"));
+  $("track").setAttribute("aria-valuemax", Math.round(length));
+  showPosition();
+}
+
+function showPosition() {
+  if (!player) return;
+  const at = position(), length = player.length || 1;
+  $("track").lastChild.style.left = `calc(${Math.min(1, at / length) * 100}% - 1px)`;
+  $("track").setAttribute("aria-valuenow", Math.round(at));
+  $("track").setAttribute("aria-valuetext", formatTime(at));
+  $("player-time").textContent = `${formatTime(at)} / ${formatTime(player.length)}`;
+  let current = null;
+  for (const view of views.values()) if (view.paragraph.start <= at + 0.05) current = view;
+  for (const view of views.values()) {
+    const now = view === current && at > 0;
+    if (now && !view.el.classList.contains("playing") && player.playing) view.el.scrollIntoView({block: "nearest"});
+    view.el.classList.toggle("playing", now);
+  }
+}
+
+// ---- File ----
+// The file is sent to live.py, which saves it and runs transcribe.py on it. Times are always added.
+const FILE_WAIT = 1860000;  // ms. live.py stops transcribe.py after 30 minutes
+
+function showFile() {
+  const chosen = $("file").files[0];
+  $("file-name").textContent = chosen ? chosen.name : "Choose a file";
+}
+
+// Null until live.py has said whether the speaker model is downloaded
+let speakersReady = null;
+
+async function loadSpeakers() {
+  let ready = false;
+  try {
+    ready = speakersReady = await (await fetch("/speakers", {signal: AbortSignal.timeout(5000)})).json();
+  } catch {}  // leave labelling off
+  $("speakers").disabled = !ready;
+  $("speakers").checked = ready && localStorage.getItem("speakers") === "1";
+  $("speakers").parentElement.title = speakersReady === false ? NO_SPEAKERS : "";
+  showLabel();
+  if (!$("modes").disabled) showMode();  // a busy page keeps its button text
+}
+
+async function transcribeFile() {
+  if (notesUnsaved()) {  // a new transcript would clear them
+    if (!$("draft-pane").hidden) showNotes(true);
+    return warnUnsaved();
+  }
+  const chosen = $("file").files[0];
+  if (!chosen) return setStatus("Choose a file to transcribe.");
+  const speakers = $("speakers").checked, started = Date.now();
+  if (player) pause();  // the last session stays playable if this one fails
+  setBusy(true, "Transcribing a file");
+  $("toggle").textContent = "Transcribing";
+  $("activity").hidden = false;
+  $("rec").hidden = true;
+  $("activity-text").textContent = "";
+  $("timer").textContent = "00:00";
+  const timer = setInterval(() => { $("timer").textContent = formatTime((Date.now() - started) / 1000); }, 250);
+  setStatus("");
+  try {
+    const query = new URLSearchParams({filename: chosen.name, speakers: speakers ? "1" : "0", clean: $("clean").checked ? "1" : "0"});
+    const response = await fetch(`/file?${query}`, {method: "POST", body: chosen, signal: AbortSignal.timeout(FILE_WAIT)});
+    if (response.ok) {
+      const result = await response.json();
+      closePlayer();
+      clearItems();
+      openNotes(result.name);
+      showParagraphs(result.paragraphs);
+      $("transcript-pane").scrollTop = 0;
+      showNotes(Boolean(result.saved));
+      openPlayer(result.name, "file");
+      if (result.saved) setStatus(`Saved to ${result.saved}`, "transcript");
+      else setStatus("No speech heard. The file is in the transcripts folder.");
+    } else setStatus(await response.text());
+  } catch {
+    setStatus("Could not transcribe the file, because live.py did not reply. Check it is running in the terminal, then try again.");
+  }
+  clearInterval(timer);
+  $("activity").hidden = true;
+  $("toggle").textContent = "Transcribe";
+  setBusy(false);
+}
+
+// ---- Microphone ----
+const WORKLET = `
+class Capture extends AudioWorkletProcessor {
+  constructor() { super(); this.buffer = new Float32Array(2048); this.length = 0; }
+  process([channels]) {
+    for (let i = 0; i < (channels[0]?.length ?? 0); i++) {
+      let sum = 0;
+      for (const channel of channels) sum += channel[i];
+      this.buffer[this.length++] = sum / channels.length;
+      if (this.length === this.buffer.length) { this.port.postMessage(this.buffer.slice()); this.length = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("capture", Capture);`;
+
+function makeResampler(fromRate) {
+  const ratio = fromRate / 16000;
+  let rest = new Float32Array(0);
+  return chunk => {
+    const input = new Float32Array(rest.length + chunk.length);
+    input.set(rest); input.set(chunk, rest.length);
+    const output = new Float32Array(Math.floor(input.length / ratio));
+    for (let i = 0; i < output.length; i++) {
+      const start = Math.floor(i * ratio), end = Math.max(start + 1, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      for (let j = start; j < end; j++) sum += input[j];
+      output[i] = sum / (end - start);
+    }
+    rest = input.slice(Math.floor(output.length * ratio));
+    return output;
+  };
+}
+
+// ---- Session ----
+let session = null;
+
+// Safari lets one page use the microphone at a time, and mutes the others. A page added to the Dock is a separate app,
+// so it can share the microphone with a call in Safari. Chrome also says "Safari/", but only Safari says "Version/"
+const inSafariTab = /Version\/.* Safari\//.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches;
+const MUTED = inSafariTab
+  ? "Safari muted the microphone, so Verbatim can't hear you. Another page may be using it. For a call in Safari, use Verbatim from the Dock, as step 3 in SETUP.md says."
+  : "The microphone is muted, so Verbatim can't hear you. Check your Mac's sound settings and your headset.";
+
+// Starting and tidying each hold every control, so they can't overlap. The tab title names the job, if one is given
+function setBusy(busy, doing = "") {
+  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("tidy-local").disabled = $("back").disabled = busy;
+  job = doing;
+  showTitle();
+  showClaude();
+  showLabel();
+}
+
+async function start() {
+  if (notesUnsaved()) {  // a new session would clear them
+    if (!$("draft-pane").hidden) showNotes(true);
+    return warnUnsaved();
+  }
+  const mode = chosenMode(), app = mode === "me" ? "" : $("call-app").value;
+  if (player) pause();  // the last session stays playable if this one fails to start
+  if (mode !== "me" && !app) return setStatus("Pick an app to record.");
+  const appName = mode === "me" ? "" : $("call-app").selectedOptions[0].text;
+  // Listen never opens the microphone, so macOS never asks for it
+  const context = mode === "listen" ? null : new AudioContext();  // Safari needs this to happen directly in the click
+  context?.resume();
+  setBusy(true);
+  setStatus("");
+  let stream = null, capture = null;
+  if (context) {
+    try {
+      // Echo cancelling is off. With it on, starting Call switched AirPods from stereo to mono, and Teams played at half speed
+      stream = await navigator.mediaDevices.getUserMedia(
+        {audio: {echoCancellation: false, noiseSuppression: true, autoGainControl: true}});
+      await context.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], {type: "text/javascript"})));
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      context.close();
+      setBusy(false);
+      setStatus(`Could not use the microphone: ${error.message}`);
+      return;
+    }
+    capture = new AudioWorkletNode(context, "capture");
+    context.createMediaStreamSource(stream).connect(capture);
+    capture.connect(context.destination);  // it plays silence, but stays active only if connected
+  }
+
+  const ws = new WebSocket(`ws://${location.host}/live?${new URLSearchParams({mode, app, clean: $("clean").checked ? "1" : "0"})}`);
+  const started = Date.now();
+  session = {context, stream, ws, started, done: false,
+             timer: setInterval(() => { $("timer").textContent = formatTime((Date.now() - started) / 1000); showTitle(); }, 250)};
+  if (capture) {
+    const resample = makeResampler(context.sampleRate);
+    capture.port.onmessage = ({data}) => {
+      const samples = resample(data);
+      setLevel("mic-level", samples.reduce((peak, v) => Math.max(peak, Math.abs(v)), 0));
+      if (ws.readyState === WebSocket.OPEN) ws.send(samples);
+      showTitle();
+    };
+    const track = stream.getAudioTracks()[0];
+    track.onended = () => setStatus("The microphone disconnected. Press Stop, then Start to use another.");
+    const showMuted = () => {
+      if (track.muted) setStatus(MUTED);
+      else if ($("status").textContent === MUTED) setStatus("");
+    };
+    track.onmute = track.onunmute = showMuted;
+    showMuted();  // it can be muted from the start
+  }
+  ws.onopen = () => {
+    session.opened = true;
+    closePlayer();
+    clearItems();
+    $("claude-pane").hidden = true;  // Claude is for after the session
+    showParagraphs([]);
+    $("mic-meter").hidden = mode === "listen";
+    $("call-meter").hidden = mode === "me";
+    $("call-name").textContent = appName;
+    $("activity").hidden = $("rec").hidden = false;
+    $("modes").hidden = true;  // nothing in it can change while a session records
+    showMode();
+    $("timer").textContent = "00:00";
+    $("activity-text").textContent = {me: "Your microphone", call: `You and ${appName}`, listen: appName}[mode];
+    $("wave").hidden = false;
+    runWave();
+    $("toggle").textContent = "Stop";
+    $("toggle").classList.add("running");
+    $("toggle").disabled = false;
+  };
+  ws.onmessage = ({data}) => {
+    const message = JSON.parse(data);
+    showTitle();
+    if (message.name) openNotes(message.name);
+    if (message.paragraphs) showParagraphs(message.paragraphs);
+    if (message.call) {
+      setLevel("call-level", message.call.level);
+      const quiet = `No sound from ${appName} yet. If macOS asks to record audio, click Allow. If it doesn't ask and people are talking, check Verbatim in System Settings, Privacy & Security.`;
+      if (message.call.heard) { if ($("status").textContent === quiet) setStatus(""); }
+      else if (Date.now() - started > 5000 && !$("status").textContent) setStatus(quiet);
+    }
+    if (message.done) {
+      session.done = true;
+      canLabel = mode !== "me";  // only the app's sound can hold several voices
+      showNotes(Boolean(message.saved));
+      openPlayer(notesName, mode);
+      if (message.saved) setStatus(`Saved to ${message.saved}`, "transcript");
+      else setStatus("No speech heard. The audio is in the transcripts folder.");
+    }
+  };
+  ws.onclose = finish;
+}
+
+function stopMicrophone() {
+  session.stream?.getTracks().forEach(track => track.stop());
+  if (session.context && session.context.state !== "closed") session.context.close();
+  clearInterval(session.timer);
+  setLevel("mic-level", 0);
+}
+
+function stop() {
+  stopMicrophone();
+  session.stopping = true;
+  showTitle();
+  $("toggle").disabled = true;
+  setStatus("Finishing…");
+  session.ws.send("stop");
+}
+
+function finish() {
+  stopMicrophone();
+  const pane = $("transcript-pane"), atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 160;
+  if (!session.opened) setStatus("Could not reach live.py. Check it is running in the terminal, then press Start again.");
+  else if (!session.done) setStatus("The connection to live.py was lost. Text shown in solid ink is saved in the transcripts folder.");
+  session = null;
+  setLevel("call-level", 0);
+  $("wave").hidden = $("activity").hidden = $("mic-meter").hidden = $("call-meter").hidden = true;
+  $("modes").hidden = false;
+  $("claude-pane").hidden = false;
+  $("toggle").textContent = "Start";
+  $("toggle").classList.remove("running");
+  setBusy(false);
+  showMode();
+  if (atBottom) pane.scrollTop = pane.scrollHeight;  // the panel narrows the transcript, so its text wraps onto more lines
+}
+
+// ---- Mode ----
+// Me records your microphone, Call your microphone and an app, Listen an app only, File transcribes a recording.
+// The choices are kept for the next visit. Call and Listen need the CallAudio helper, so they start disabled.
+const modeInput = mode => [...document.querySelectorAll("input[name=mode]")].find(input => input.value === mode);
+const chosenMode = () => document.querySelector("input[name=mode]:checked").value;
+const NO_SPEAKERS = "To label speakers, follow step 2 in SETUP.md, then come back to this page.";
+const EMPTY = {
+  me: ["Press Start and talk",
+       "Your words appear here as you speak. The text and audio are saved on this Mac, in the transcripts folder."],
+  call: ["Press Start when the call begins",
+         "Your words and the app's appear here, labelled You and Them. Wear headphones, so the app's sound is not heard twice."],
+  listen: ["Press Start, then play the sound",
+           "The app's words appear here. You still hear it as normal. The microphone is not used."],
+  file: ["Choose a recording, then press Transcribe",
+         "M4A, MP3 and WAV files work. You can also drop one on this page. Times are always added. Label speakers names each voice, and takes about twice as long."],
+};
+
+function showMode() {
+  const mode = chosenMode();
+  $("source").hidden = mode === "me" || mode === "file";
+  $("file-source").hidden = mode !== "file";
+  $("dock-hint").hidden = !(inSafariTab && mode === "call" && $("call-app").value === "com.apple.Safari");
+  if (!session) $("toggle").textContent = mode === "file" ? "Transcribe" : "Start";
+  const [title, text] = EMPTY[mode];
+  $("empty-title").textContent = title;
+  $("empty-text").textContent = mode === "file" && speakersReady === false ? `${text} ${NO_SPEAKERS}` : text;
+}
+
+async function loadApps() {
+  if (session) return;
+  let apps;
+  try {
+    apps = await (await fetch("/apps", {signal: AbortSignal.timeout(5000)})).json();
+  } catch {
+    return;  // live.py did not reply. The choices stay as they are, and Start says what is wrong
+  }
+  const select = $("call-app");
+  if ($("modes").disabled) return;  // a session or Tidy up started while the list was on its way
+  const chosen = select.value || localStorage.getItem("app");
+  const built = Boolean(apps);  // null until call_audio/build.sh has been run
+  modeInput("call").disabled = modeInput("listen").disabled = !built;
+  $("no-helper").hidden = built;
+  // File needs no helper, so it is kept even when Call and Listen are off
+  const saved = modeInput(localStorage.getItem("mode"));
+  (saved && !saved.disabled ? saved : modeInput("me")).checked = true;
+  // If the chosen app has quit, ask again rather than record whichever app is first
+  select.replaceChildren(new Option("Pick an app", ""), ...(apps ?? []).map(app => new Option(app.name, app.id)));
+  if ((apps ?? []).some(app => app.id === chosen)) select.value = chosen;
+  showMode();
+}
+
+$("modes").onchange = event => {
+  if (event.target.name === "mode" || event.target === $("call-app")) {
+    localStorage.setItem(event.target.name === "mode" ? "mode" : "app", event.target.value);
+  }
+  if (event.target === $("speakers")) localStorage.setItem("speakers", event.target.checked ? "1" : "0");
+  if (event.target === $("file")) showFile();
+  showMode();
+};
+$("toggle").onclick = () => (session ? stop() : chosenMode() === "file" ? transcribeFile() : start());
+// The shortcut needs Control and Shift, so typing in the notes never sets it off. No Safari or Chrome shortcut on a Mac
+// uses these keys, and nor does macOS text editing, which takes Control+Shift with A, B, E, F, N, P and V.
+// The letter is the one the key types, so it matches the tooltip on Dvorak or a French keyboard. A layout with no
+// Latin letters, such as Greek, falls back to where S sits on a US keyboard. A button that is off or hidden ignores its shortcut
+const SHORTCUTS = {s: "toggle"};
+addEventListener("keydown", event => {
+  const letter = /^[a-z]$/i.test(event.key) ? event.key : event.code?.slice(3) ?? "";  // "KeyS" gives "S"
+  const button = $(SHORTCUTS[letter.toLowerCase()]);
+  if (!button || !event.ctrlKey || !event.shiftKey || event.metaKey || event.altKey) return;
+  event.preventDefault();
+  if (!event.repeat && button.checkVisibility()) button.click();
+});
+$("reveal").onclick = showInFinder;
+$("copy-transcript").onclick = copyTranscript;
+$("reference").onchange = chooseReference;
+$("reference-remove").onclick = () => showReference(null);
+$("ask").onclick = askQuestion;
+$("question").onkeydown = event => {
+  // Option and Control with Return are line breaks in Mac text boxes, so they are left to the browser and never send.
+  // Enter also ends a word typed in Japanese, Korean or Chinese. Safari says so only by the key code, 229
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!event.repeat) askQuestion();
+};
+$("play").onclick = () => (player.playing ? pause() : play());
+$("speed").onchange = () => { for (const audio of player?.audios ?? []) audio.playbackRate = Number($("speed").value); };
+$("track").onclick = event => {
+  const box = $("track").getBoundingClientRect();
+  playFrom((event.clientX - box.left) / box.width * player.length);
+};
+$("track").onkeydown = event => {
+  const step = {ArrowLeft: -5, ArrowRight: 5}[event.key];
+  if (step) { event.preventDefault(); playFrom(Math.max(0, position() + step)); }
+};
+// Drop a file anywhere on the page to transcribe it, unless something is already running
+addEventListener("dragover", event => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  document.body.classList.toggle("dropping", !$("modes").disabled);
+});
+addEventListener("dragleave", event => { if (!event.relatedTarget) document.body.classList.remove("dropping"); });
+addEventListener("drop", event => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  document.body.classList.remove("dropping");
+  if ($("modes").disabled) return;
+  $("file").files = event.dataTransfer.files;
+  modeInput("file").checked = true;
+  localStorage.setItem("mode", "file");
+  showFile();
+  showMode();
+});
+$("notes").oninput = saveNotes;
+$("tidy-local").onclick = () => tidyUp("gemma", $("tidy-local"));
+$("tidy-claude").onclick = () => tidyUp("claude", $("tidy-claude"));
+$("fold-notes").onclick = () => fold("notes-pane");
+$("fold-claude").onclick = () => fold("claude-pane");
+$("copy").onclick = copyDraft;
+$("label").onclick = labelSpeakers;
+$("back").onclick = () => showNotes(true);
+$("show-transcript").onclick = () => showTranscript(true);
+$("hide-transcript").onclick = () => showTranscript(false);
+// Leaving the page ends a session, so ask first
+addEventListener("beforeunload", event => { if (session || notesUnsaved()) event.preventDefault(); });
+addEventListener("focus", () => { loadApps(); loadSpeakers(); loadClaude(); });
+showClaude();
+showMode();
+loadApps();
+loadSpeakers();
+loadClaude();
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+# Recordings and transcripts are private
+transcripts/
+
+# Your own files for the question box
+reference/
+
+# Holds the Claude API key
+.env
+*.m4a
+*.mp3
+*.wav
+/*.txt
+
+# Claude Code settings and working notes
+.claude/
+/notes/
+REVIEW.md
+
+# Built or cached
+call_audio/CallAudio.app/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.DS_Store

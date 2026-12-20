@@ -1,0 +1,51 @@
+# Verbatim
+
+Local speech-to-text for a Mac with Apple silicon, built on Cohere Transcribe 2 Nano. The app is called Verbatim. `README.md` covers use, `SETUP.md` covers setup.
+
+## Check command
+
+Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py` and `transcribe.py`, then pytest on `test_live.py` and `test_tidy.py`. The tests use fake models, and run `claude.py` against a stand-in for Anthropic's API, so they need no downloads beyond the packages `uvx` fetches, and no key.
+
+## Page tests
+
+Run `./check-page.sh` after any change to `live.html`. It runs `test_page.py`, which drives the page in a headless browser against the real `live.py` app and the fake models in `test_live.py`. `./check.sh` does not run it, because it needs Playwright and a browser download. The one-off install is in the README, under "Change the code".
+
+## How it fits together
+
+- `live.py` is a Starlette app on `localhost:8778`. It serves `live.html` and its Dock icon (`icon.png`), takes microphone audio over a WebSocket and saves sessions to `transcripts/`.
+- `live_session.py` turns a stream of audio into committed text. `LiveTrack` re-transcribes the current utterance as it grows and commits it on a pause.
+- `transcribe.py` transcribes a file. `live.py` runs it with `--json` for File mode, and for Label speakers, which names the voices in a session's app sound after it ends.
+- `tidy.py` holds the shared Tidy up code: the prompt, transcript parsing and draft formatting. Run as a script, it is Local tidy (Gemma through `mlx-lm`). It imports nothing heavy at the top, so it also holds the small checks the other scripts share: `has_credentials`, `claude_model` and `language_error`.
+- `claude.py` is Claude tidy. It reads the same messages as `tidy.py` and calls the Anthropic API. With `--answer` it streams a reply to a question the user typed about a session, through `POST /answer`. `live.py` builds the prompt (`build_question_prompt`) from the transcript and notes the page sends, the files in `reference/` and any file chosen on the page. `claude.py` prints what the call used twice, each time as JSON between two of `USAGE_MARK`: when Claude starts to reply, with the output unknown, and at the end. So a call that is cut short still has its model and input counts. `live.py` adds them to the session's Claude record, `NAME-claude.md`, and to the usage log.
+- The From Claude panel in `live.html` holds each answer as an item, made by `addItem`: the question, the time, Claude's words and the files sent. Requests run side by side. `clearItems` stops them and empties the panel when the next session starts. `/answer` names the files it sent in an `X-Files` header. `POST /cost` returns the session's estimated cost, from the calls `spend` in `live.py` has counted since it started.
+- Verbatim is a notetaker. Nothing uses Claude while a session records, and the page hides the panel until it ends. Keep it that way. `test_nothing_on_the_page_uses_claude_while_a_session_records` checks it.
+- `transcripts/claude-usage.csv` is the usage log. `log_usage` in `live.py` adds one row for each call to Claude, with its tokens and a cost. The cost is an estimate, from the prices in `PRICES`, which name the date they were checked. A model that is not in `PRICES` has an "unknown" cost, never 0. The log holds no words from a session.
+- `call_audio/` is a Swift helper that records one app's sound and sends it to `live.py` over a Unix socket. macOS gives it silence unless it runs as its own app, so `live.py` starts it with `open`.
+
+`uv run live.py --check` prints which steps in `SETUP.md` are done (`check_setup`), then exits. It loads no model and opens no port. If `SETUP.md` gains or loses a step, change `check_setup` and its tests to match.
+
+The page asks `live.py` what is set up (`/apps`, `/speakers`, `/claude`) when it loads and when it regains focus, and greys out what is not, with a hint that names the step.
+
+`live.py` runs `transcribe.py`, `tidy.py` and `claude.py` as separate processes with `uv run --offline --script`, so each model's memory is freed when it ends. They report failures by exit code. The codes are defined in `tidy.py` (`MODEL_MISSING`, `TOO_LONG`, `NO_KEY`, `OFFLINE`, `REFUSED`), and `live.py` turns each into a message for the page.
+
+## Conventions
+
+- Dependencies live in each script's inline `# /// script` block. There is no `pyproject.toml`. `check.sh` lints every Python file, and type checks the five files named above. If one of those files gains a dependency, add it to the matching `--with` list in `check.sh`. The `anthropic` version there must match the one in `claude.py`. The exception is `transcribe.py`: mypy checks it without torch, transformers or pyannote, and treats them as untyped, so the check stays light. It has no tests, because it loads the model when it starts.
+- Settings a user may change are read from the environment: `TRANSCRIBE_LANGUAGE` and `TRANSCRIBE_CLAUDE_MODEL`. `live.py` loads `.env` (`load_env`) and the scripts it runs inherit it. Add new ones the same way, so a pull never conflicts with someone's settings. List each one in `.env.example`, commented out.
+- `transformers` is pinned to a commit, and `pyannote.audio` to a version. `share_window_passes` in `transcribe.py` patches pyannote internals, so recheck it before changing that pin.
+- Routes that save files or return session data, and the WebSocket, check the `Origin` header (`session_name()` in `live.py` does it for the notes, Tidy up and Label speakers routes). Any website can send requests to a localhost port, so add the check to any new route like these.
+- Write text files in `transcripts/` (transcripts, notes, drafts) through `save()` in `live.py`. It writes atomically and recreates the folder if someone moved it. Audio is written directly, as it streams.
+- Errors shown to the user (`TidyError`, `FileError`, `PlainTextResponse` bodies) say what to do next. Messages that point to setup name a step in `SETUP.md`, and tests match on that text. Renumber them together.
+- Write docs, comments and page text in plain English, with short sentences and everyday words.
+- Comments explain why, not what. Docstrings on public functions.
+- Keep the app small. Before adding a model, a heavy dependency, start-up time or a new file format, say so and offer a lighter option. A script run after the session, like Tidy up, is often enough.
+
+## Tests
+
+- `test_live.py` covers `live.py` and `live_session.py`. `fake_transcribe` reads numbered words back from the loudness of synthetic audio, so tests can check exact text.
+- `test_page.py` covers `live.html`. Each test starts `live.py`'s app on a free port. The fake microphone plays `speech(0, 4)`, so a session's text is exact.
+- `test_tidy.py` covers `tidy.py` against `test_data/`, which holds an invented call. Keep test data invented. Never add a real transcript.
+
+## Private files
+
+Git ignores `transcripts/`, `reference/` (the user's own material for the question box), `.env` (the Anthropic API key and the user's settings) and audio files. Never commit them or print what `.env` holds.

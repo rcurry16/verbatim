@@ -1,0 +1,150 @@
+Transcript:
+[1] You: Hey, thanks for making time. How was the drive back?
+[2] Them: Long. There was roadworks the whole way, so I got in about nine. Anyway, I've got my list here.
+[3] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[4] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[5] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[6] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[7] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[8] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[9] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[10] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[11] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[12] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[13] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[14] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[15] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[16] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[17] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[18] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[19] You: Same. So, the workshop. Where did we get to with a room?
+[20] Them: So I spoke to two places. The community centre on Mill Road can do it, but they want three hundred pounds for the day.
+[21] You: That's a lot for one day. What was the other one?
+[22] Them: The library. Their big room is free for community groups, it holds forty, and they've pencilled us in for the 13th of March.
+[23] You: I like the library then. Forget the community centre, three hundred is most of the budget.
+[24] Them: Agreed. I'll ring the library on Wednesday and confirm it.
+[25] You: Is there anything we need to know about the room? Like, what time do we have to be out?
+[26] Them: Five o'clock sharp. The caretaker locks up. And we can get in from half past eight.
+[27] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[28] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[29] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[30] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[31] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[32] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[33] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[34] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[35] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[36] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[37] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[38] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[39] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[40] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[41] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[42] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[43] You: Okay, that works. What about a projector, do they have one?
+[44] Them: They do, but the bulb's gone and they don't know when it'll be fixed.
+[45] You: Right. I can borrow one from work. I'd need to ask Priya, she looks after the kit. I'll do that on Monday.
+[46] Them: Perfect. Does it have the right cable for your laptop? Last year we had that whole palaver.
+[47] You: Oh God, yes. I'll bring the adapter this time. Don't let me forget.
+[48] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[49] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[50] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[51] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[52] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[53] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[54] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[55] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[56] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[57] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[58] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[59] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[60] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[61] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[62] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[63] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[64] Them: Ha, okay. Food next? We ran out last time, it was a bit embarrassing.
+[65] You: It was. How many sign-ups have we got at the moment?
+[66] Them: Twenty six as of this morning. But it always jumps in the last fortnight.
+[67] You: So let's order for forty. If it's the same bakery, what are they charging?
+[68] Them: Six pounds fifty a head for sandwiches, cake and fruit. Drinks are extra but we could do those ourselves.
+[69] You: Okay. Maybe go for forty-five, actually, so the helpers get fed as well.
+[70] Them: Forty-five, yes, good shout. I'll get a quote from the bakery for forty-five by the end of the week.
+[71] You: We should ask about allergies too.
+[72] Them: I'll add a question to the sign-up form tonight. It's two minutes.
+[73] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[74] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[75] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[76] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[77] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[78] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[79] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[80] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[81] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[82] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[83] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[84] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[85] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[86] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[87] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[88] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[89] You: Brilliant. Now, the speakers. Has Tom said yes?
+[90] Them: Tom's a maybe. He can't do the 13th, he's at his sister's wedding. He could do the 20th.
+[91] You: Hmm. How much do we want Tom?
+[92] Them: Quite a lot, honestly. Half the people who signed up mentioned his session from last year.
+[93] You: Would the library do the 20th instead?
+[94] Them: I did ask, just in case. The 20th is open, same room, same times.
+[95] You: Then let's move it. The 20th of March. We've not printed anything yet, have we?
+[96] Them: No, nothing printed. Okay, so when I ring on Wednesday I'll tell them the 20th, not the 13th.
+[97] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[98] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[99] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[100] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[101] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[102] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[103] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[104] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[105] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[106] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[107] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[108] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[109] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[110] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[111] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[112] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[113] You: And can you let the people who already signed up know about the new date?
+[114] Them: Could you do that one? You've got the mailing list login.
+[115] You: Yeah, fair enough. I'll email them on Thursday, once you've confirmed the room.
+[116] Them: Great. I'll tell Tom he's on. Oh, one more thing, insurance.
+[117] You: Do we need it? I thought the library covered us.
+[118] Them: They cover the building. We need our own public liability, and they want to see the certificate two weeks before.
+[119] You: So by the 6th of March. Do we know what it costs?
+[120] Them: Last year it was about eighty pounds. I don't know about this year.
+[121] You: I'll get a price this week. Should we record the talks? Somebody asked me.
+[122] Them: Did I tell you about the neighbour's fence? It came down in the wind and landed right across our vegetable patch, so we spent most of Sunday lifting panels and trying to rescue the leeks.
+[123] You: Oh no. We had the same with the shed roof a couple of years ago. In the end it was easier to replace the whole thing than to keep patching it every time it rained.
+[124] Them: That's what he's saying now. He wants to put up one of those concrete post ones, which I think look a bit grim, but at least it'd stay where it's meant to be.
+[125] You: They do last, to be fair. My dad put one in about twenty years ago and it hasn't moved. It's covered in ivy now so you can't even see it.
+[126] Them: How's your dad doing, by the way? Last time we spoke he was waiting to hear about his knee.
+[127] You: Much better, thanks. He's walking the dog again, which is good for both of them. He still won't do the exercises unless my mum stands over him, though.
+[128] Them: Mine's exactly the same. You'd think being told by an actual doctor would do it, but no, it has to be somebody nagging in the kitchen.
+[129] You: I watched that series you recommended, the one about the lighthouse. I got through four episodes in one evening and then couldn't sleep.
+[130] Them: Isn't it good? The bit with the boat had me completely fooled. I was sure it was going to be the brother all along.
+[131] You: Don't tell me any more, I've still got two left. I'm saving them for the train on Friday, because the wifi never works anyway.
+[132] Them: Fair enough, I won't say a word. The train's been terrible lately, though. I stood the whole way last week, and it was only two carriages.
+[133] You: They keep saying there'll be more carriages in the spring, but they said that last spring as well, so I'm not holding my breath.
+[134] Them: I've started cycling on the dry days. It takes about the same time, and I get to stop at that little coffee place by the bridge.
+[135] You: Is that the one with the cinnamon buns? I went there once and the queue was out of the door, but it was absolutely worth it.
+[136] Them: That's the one. They've got a second oven now, so it moves a bit quicker. The woman who runs it used to be an engineer, apparently.
+[137] You: That explains the queue system. It's the only cafe I've ever been to with an actual diagram on the wall about where to stand.
+[138] Them: We could. I'm not sure everyone would be comfortable. Let's think about it and come back to it.
+[139] You: Yeah, let's park that. Okay, I think that's everything. Same time next Tuesday?
+[140] Them: Next Tuesday, same time. Speak then.
+
+Rough notes:
+1. room - library. out by 5
+2. projector, ask Priya
+3. food 45
+4. Tom??
+5. parking
+
+Write the tidy notes. Start with 5 topics, one for each rough note, in order. Then add topics for anything important the rough notes missed.

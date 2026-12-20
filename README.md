@@ -1,0 +1,208 @@
+# Verbatim
+
+Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then it turns both into a tidy draft. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
+
+- `live.py` transcribes your microphone, a call, or any app's sound as it plays. It can also transcribe a file you pick in the page.
+- Local tidy turns your notes and the transcript into a draft with Gemma, a model that runs on your Mac.
+- `transcribe.py` transcribes a recording from the terminal. It can add times and speaker labels.
+
+Two optional features use Claude, through the Anthropic API. They work only after a session ends. They send text when you press their button, and never the audio:
+
+- Claude tidy writes the same kind of draft. It sends the transcript and your notes.
+- The question box answers your questions about a session. It sends the transcript, your notes and any reference files you add.
+
+![The page during a call, in dark mode. Rough notes are on the left. The transcript is on the right, with each paragraph labelled You or Them.](docs/screenshot.png)
+
+It needs a Mac with Apple silicon. To set it up, follow [SETUP.md](SETUP.md).
+
+## Transcribe live
+
+```bash
+uv run live.py
+```
+
+When the terminal says "Ready", open `http://localhost:8778` in your browser, or open Verbatim from the Dock if you [added it there](SETUP.md#add-verbatim-to-the-dock). Pick what to record at the top, then press Start. Grey text can still change. Solid text is saved.
+
+- Me records your microphone.
+- Call records your microphone and an app, such as FaceTime or Zoom.
+- Listen records an app only, such as Safari playing a video or a podcast app. The microphone is not used. You still hear the app as normal.
+- File transcribes a recording. See [Transcribe a file in the page](#transcribe-a-file-in-the-page).
+
+Call and Listen need a helper, which you build once (step 3 in [SETUP.md](SETUP.md)). Until then only Me and File can be picked. The page remembers your last choice.
+
+Tick "Remove filler words" before you press Start or Transcribe to drop words such as "um" and "you know", and words said twice. It applies to that session only.
+
+Ctrl+Shift+S presses Start or Stop, anywhere on the page, including while you type notes. In File, it presses Transcribe. It does nothing while the button is greyed out.
+
+Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, until you start the next session.
+
+Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic.
+
+After a session, click a time in the transcript to hear it from there. A call plays both sides together.
+
+Each session is saved in `transcripts/`, named by date and time:
+
+- the text as a `.md` file
+- any notes as a `-notes.md` file
+- any draft from Tidy up as a `-tidy.md` file
+- any answers from Claude, and the tokens and estimated cost of each call, as a `-claude.md` file
+- the transcript as it was before "Label speakers", as a `-before-labels.md` file
+- the audio as `.wav` files, about 115 MB an hour for each side
+
+`transcripts/claude-usage.csv` lists every call to Claude, from all sessions. See [What Claude costs](#what-claude-costs).
+
+When a session ends, the page says where the transcript is saved. Press "Show in Finder" beside it to open the folder with the file selected. The same button shows after a file is transcribed and after a tidy.
+
+Git ignores `transcripts/`. Press Ctrl+C in the terminal to quit.
+
+### Record an app
+
+Pick Call or Listen, and the app from the list, before you press Start.
+
+- The list shows every open app that appears in the Dock, plus FaceTime. Apps that live only in the menu bar are not listed.
+- The helper records all the sound from that app. For Safari, that includes every tab.
+- In Call, your microphone is labelled "You" and the app's sound is labelled "Them". Wear headphones. Otherwise your microphone can pick up the other person, and their words appear twice.
+- In Listen, the app's words have no label.
+- The app's audio is saved as `NAME-them.wav`.
+- Tell people you are recording. Some places require everyone to agree.
+
+For a call that runs in Safari, such as Google Meet, use Verbatim from the Dock, not from a Safari tab. Safari lets one page use the microphone at a time, so a tab would mute you in the call, or the call would mute Verbatim. To add it to the Dock, see step 3 in [SETUP.md](SETUP.md). Then pick Call, and Safari as the app.
+
+If several people speak in the app, press "Label speakers" above the transcript after the session ends. It transcribes the app's sound again, and starts each paragraph with "Speaker 1", "Speaker 2" and so on.
+
+- It replaces the app's text, so some words can change. The first time you press it, the transcript as it was is saved beside it, as `NAME-before-labels.md`. Later presses leave that copy alone, so it does not hold edits you made in between.
+- In a Call, the app's text is every paragraph marked "Them" or "Speaker 1", "Speaker 2" and so on. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
+- Label speakers before you rename them. In a Call, a paragraph with a name you gave it is kept, so that person's words would appear twice.
+- `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and three minutes.
+- It needs step 2 in [SETUP.md](SETUP.md). Until then the button is off.
+- It drops filler words if "Remove filler words" is ticked when you press it.
+
+### Ask a question about a session
+
+When a session or a File transcript ends, the From Claude panel shows beside the transcript. If you folded it away earlier, press « to open it. Type a question in the box at the top and press Enter. Shift+Enter adds a line. Claude's answer appears under the box as it is written.
+
+What it needs and sends:
+
+- It uses Claude Opus 5.5, through Anthropic's API. To use another model, see [Change the settings](#change-the-settings). It needs step 5 in [SETUP.md](SETUP.md). Until Claude has a sign-in or a key, "Ask", "Add file" and "Claude tidy" are greyed out, and the page says why.
+- Each question sends the transcript on the page, your notes, the files in `reference/` and any file you added. They go to Anthropic. The audio is never sent.
+- The panel is hidden while a session records, and nothing is sent then.
+
+To answer from your own files:
+
+- Make a folder called `reference/` beside `live.py` and put `.md` or `.txt` files in it. Claude reads them with every question. Git ignores it.
+- To add a file for one meeting, press "Add file" under the box and choose a `.md` or `.txt` file. Its name then shows there, with a × to remove it. The file is sent with each question. It is not saved, and it goes when you reload the page.
+- Keep the folder and the added file under about 60,000 words in total.
+
+How it answers:
+
+- Claude can use general knowledge. It is told to say when an answer does not come from the transcript, your notes or your files. It has no web search. It can be wrong, so check anything that matters.
+- Claude keeps each answer under about 400 words, and is told to say what it left out. Ask a narrower question for more detail.
+- In a File or Me transcript, Claude cannot tell which voice is yours. Say so in your question, such as "I am Speaker 1".
+- Each question stands alone. Claude does not see your earlier questions or its answers.
+- If an answer fails, your question goes back in the box so you can send it again. If you have typed another by then, the first stays in its item in the panel.
+
+The panel:
+
+- It holds every answer, newest at the top, with the question, the time you asked and the files sent. You can ask another question before the last one is answered.
+- Items stay until the next session starts or you reload the page. The page does not load them again, but `transcripts/NAME-claude.md` keeps every answer. Each entry has the question, the answer, the names of the files sent, the model, the tokens used and the estimated cost.
+- It shows the estimated cost of the session so far, Claude tidy included. See [What Claude costs](#what-claude-costs). The count starts again if you restart `live.py`.
+- Press » beside "From Claude" to fold the panel away, and « to open it again.
+
+### Transcribe a file in the page
+
+Pick File at the top, choose an M4A, MP3 or WAV file, then press Transcribe. You can also drop a file on the page. Each paragraph gets its time.
+
+Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and so on. It needs step 2 in [SETUP.md](SETUP.md). Until then the box is off.
+
+- A copy of the file is saved in `transcripts/` as `NAME-file.m4a` (or `.mp3`, `.wav`), beside the transcript.
+- `live.py` runs `transcribe.py` for each file, so the model loads again. Starting takes about 20 seconds. Then a 16-minute recording takes about 10 seconds, or 25 with speakers.
+- Nothing is downloaded while it runs, so the models must already be on your Mac.
+- Notes and Tidy up work as they do after a live session.
+
+### Tidy up your notes
+
+After a session, press "Local tidy" or "Claude tidy". A model turns your notes and the transcript into a draft. Each needs its own step in [SETUP.md](SETUP.md).
+
+- Local tidy uses Gemma, on your Mac. Nothing is sent anywhere.
+- Claude tidy uses Claude Opus 5.5, through Anthropic's API. To use another model, see [Change the settings](#change-the-settings). It sends the transcript and your notes, but never the audio.
+
+How the draft works:
+
+- It follows the order of your notes, then adds anything else important. With no notes, the model picks the topics.
+- Lines that start with `Context:` are background. They don't become topics.
+- Click the time on a point to hear where it was said. "Check who" means someone else said it. "No source" means the model gave no valid line.
+- Each point links to one sentence. The transcript saves times only for paragraphs, so a sentence's time is an estimate, usually within 2 seconds. It plays from a second early to make up for this.
+- Both models can miss things or get them wrong. Gemma does so more in long calls. Check the draft before you share it.
+- The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change.
+- If Claude declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so, and you can use Local tidy instead.
+
+Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
+
+## Transcribe a recording in the terminal
+
+```bash
+uv run transcribe.py recording.m4a
+uv run transcribe.py recording.m4a > transcript.txt
+```
+
+WAV, MP3 and M4A work. Add any of these options:
+
+- `--timestamps` puts each sentence on its own line, starting with its time in the recording, such as `[00:01:04]`. It takes about the same time as a plain transcript.
+- `--speakers` starts each line with "Speaker 1", "Speaker 2" and so on. It needs step 2 in [SETUP.md](SETUP.md). With `--timestamps` as well, you get one time for each change of speaker.
+- `--language fr` sets the language. Without it, the language is English.
+- `--clean` drops filler words, such as "um" and "you know", and words said twice. On a 16-minute recording it cut about one word in seven.
+
+With `--speakers`, the plain transcript appears first, then the labelled one. Only the labelled one is saved if you add `> transcript.txt`. A 16-minute recording took about 25 seconds with `--speakers`, and about 10 seconds without. Check the labels where people talk over each other or swap quickly. Words there can go to the wrong person.
+
+`transcribe.py` turns off pyannote's usage reporting.
+
+## What Claude costs
+
+Each Claude tidy and each question adds one row to `transcripts/claude-usage.csv`. Open it in Numbers or Excel to add up what you have used. Local tidy is free, so it adds no row.
+
+A row has the time, the session, the kind of call, the model, the four token counts and the estimated cost in US dollars. It never holds words from your transcript, notes, questions or answers.
+
+- The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `live.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
+- The four kinds of token (input, cache write, cache read and output) have different prices. If a price changes, use the token counts and [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) to work out the cost again.
+- "at least" means the call was cut short, by starting a new session, closing the page or a time limit. Anthropic still bills it, but the output tokens are unknown, so the cost leaves them out.
+- "unknown" means the model has no price in `PRICES`, or the call was stopped before Claude started to reply.
+- A sum in Numbers or Excel skips the rows that say "at least" or "unknown", because they are words. The true total is higher.
+- If Claude declines and another model answers, the row covers the model that answered. Anthropic sometimes bills the first model as well.
+
+## Change the settings
+
+Put these in a file called `.env` in this folder, one to a line. Git ignores the file, so updates never overwrite your settings. Start `live.py` again after a change.
+
+`.env.example` lists every setting, each switched off with a `#`. If you have no `.env` yet, run `cp -n .env.example .env`, then remove the `# ` from the lines you want. Turn on the key line only if you use an API key, and put your own key in it. The `-n` stops it replacing a `.env` you already have. If you have one, copy the lines you want into it instead.
+
+- `TRANSCRIBE_LANGUAGE=fr` sets the language. Without it, the language is English (`en`). The model knows `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi` and `zh`. With any other code, `live.py` and `transcribe.py` stop and list the codes that work.
+- `TRANSCRIBE_CLAUDE_MODEL=claude-sonnet-5-5` sets the model for Claude tidy and your questions. Without it, they use Claude Opus 5.5.
+
+In the terminal, `transcribe.py` does not read `.env`. Add `--language fr` instead.
+
+To see the language and the Claude model in use, run `uv run live.py --check`. It also lists which set-up steps are done.
+
+The rest are in the code:
+
+- `TRANSCRIPT_MODE = "verbatim"`, at the top of `live.py`, keeps every word in live sessions. "Remove filler words" overrides it for one session.
+- The live timings, such as how long a pause ends a sentence, are at the top of `live_session.py`.
+
+## Change the code
+
+You need nothing here to use Verbatim. It is for people who change the code.
+
+Run `./check.sh` after changing the code. It runs the linter, type checker and tests. The tests use fake models, so they need no models downloaded.
+
+Run `./check-page.sh` as well after changing `live.html`. It tests the page in a headless browser, with the same fake models. It needs a browser, which you download once (about 100 MB):
+
+```bash
+uvx --from playwright==1.66.0 playwright install chromium-headless-shell
+```
+
+## Licence
+
+Verbatim is under the [Apache 2.0 licence](LICENSE). Copyright 2026 Ryan Curry. The models have their own licences, listed in [SETUP.md](SETUP.md#model-licences).
+
+## Credit
+
+The live method and microphone code are adapted from [simonw/cohere-transcribe-ui](https://github.com/simonw/cohere-transcribe-ui), under the Apache 2.0 licence in `LICENSE-cohere-transcribe-ui`.
