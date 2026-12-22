@@ -12,7 +12,7 @@ Two optional features need a model that you connect. It can be a model on your o
 
 Verbatim comes with no model for these. Without one, everything else works.
 
-![The page during a call, in dark mode. Rough notes are on the left. The transcript is on the right, with each paragraph labelled You or Them.](docs/screenshot.png)
+![The page after a call, in dark mode. A strip of coloured pixels across the top shows who spoke when. Rough notes are on the left. The transcript is in the middle, with a name on each paragraph. The question box and an answer are on the right.](docs/screenshot.png)
 
 It needs a Mac with Apple silicon. To set it up, follow [SETUP.md](SETUP.md).
 
@@ -22,7 +22,7 @@ It needs a Mac with Apple silicon. To set it up, follow [SETUP.md](SETUP.md).
 uv run live.py
 ```
 
-When the terminal says "Ready", open `http://localhost:8778` in your browser, or open Verbatim from the Dock if you [added it there](SETUP.md#add-verbatim-to-the-dock). Pick what to record at the top, then press Start. Grey text can still change. Solid text is saved.
+When the terminal says "Ready", open `http://localhost:8778` in your browser, or open Verbatim from the Dock if you [added it there](SETUP.md#add-verbatim-to-the-dock). Pick what to record on the left, then press Start. Grey text can still change. Solid text is saved.
 
 - Me records your microphone.
 - Call records your microphone and an app, such as FaceTime or Zoom.
@@ -31,17 +31,19 @@ When the terminal says "Ready", open `http://localhost:8778` in your browser, or
 
 Call and Listen need a helper, which you build once (step 3 in [SETUP.md](SETUP.md)). The page remembers your last choice.
 
+While it records, the strip across the top shows how loud each side is: you above the line, the app below it.
+
 Tick "Remove filler words" before you press Start or Transcribe to drop words such as "um" and "you know", and words said twice. It applies to that session only.
 
-Ctrl+Shift+S presses Start or Stop, anywhere on the page, including while you type notes. In File, it presses Transcribe. It does nothing while the button is greyed out.
+Ctrl+Shift+S presses Start or Stop, anywhere on the page, including while you type notes. In File, it presses Transcribe. It works only where the button is: Start on the start page, and Stop while a session records.
 
 The page shows only what you have set up. To see what else there is, run `uv run live.py --check`.
 
-Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, until you start the next session.
+Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, or when you open the session again.
 
-Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic.
+Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic. It is also the session's title in the list.
 
-After a session, click a time in the transcript to hear it from there. A call plays both sides together.
+After a session, click a time in the transcript, or anywhere on the strip at the top, to hear it from there. A call plays both sides together. To record another, press "‹ Sessions".
 
 Each session is saved in `transcripts/`, named by date and time:
 
@@ -58,6 +60,22 @@ When a session ends, the page says where the transcript is saved. Press "Show in
 
 Git ignores `transcripts/`. Press Ctrl+C in the terminal to quit.
 
+### Open an earlier session
+
+The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and last draft. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
+
+- The strip on each session shows who spoke when. You are above the line and everyone else is below it. A column's height is the length of the word said then, not how loud it was. A gap is a silence.
+- The title is the `Context:` line in your notes. Without one, it is the name of the file it came from, or the first words said.
+- The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
+
+### Name the speakers
+
+After a session, the names under the strip show who spoke, with each one's share of the words. Click a name, such as "Speaker 2" or "Them", type the real one and press Enter. Escape, or a click elsewhere, leaves it as it was.
+
+- The name changes on every line of the page and of the saved transcript. A line at the top of the file, "Speakers named in Verbatim", lists the names you gave.
+- Tidy up and your questions use the names. A draft you already have does not change.
+- You cannot rename "You", or give two people the same name.
+
 ### Record an app
 
 Pick Call or Listen, and the app from the list, before you press Start.
@@ -71,18 +89,18 @@ Pick Call or Listen, and the app from the list, before you press Start.
 
 For a call that runs in Safari, such as Google Meet, use Verbatim from the Dock, not from a Safari tab. Safari lets one page use the microphone at a time, so a tab would mute you in the call, or the call would mute Verbatim. To add it to the Dock, see step 3 in [SETUP.md](SETUP.md). Then pick Call, and Safari as the app.
 
-If several people speak in the app, press "Label speakers" above the transcript after the session ends. It transcribes the app's sound again, and starts each paragraph with "Speaker 1", "Speaker 2" and so on.
+If several people speak in the app, press "Label speakers" under the strip after the session ends. It transcribes the app's sound again, and starts each paragraph with "Speaker 1", "Speaker 2" and so on.
 
 - It replaces the app's text, so some words can change. The first time you press it, the transcript as it was is saved beside it, as `NAME-before-labels.md`. Later presses leave that copy alone, so it does not hold edits you made in between.
 - In a Call, the app's text is every paragraph marked "Them" or "Speaker 1", "Speaker 2" and so on. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
-- Label speakers before you rename them. In a Call, a paragraph with a name you gave it is kept, so that person's words would appear twice.
+- Name the speakers after you label them. Labelling again numbers them afresh, so names you gave on the page go. A name you typed into the file yourself is kept, so in a Call that person's words would appear twice.
 - `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and three minutes.
 - It needs step 2 in [SETUP.md](SETUP.md). Until then the button does not show.
 - It drops filler words if "Remove filler words" is ticked when you press it.
 
 ### Ask a question about a session
 
-When a session or a File transcript ends, the Questions panel shows beside the transcript. If you folded it away earlier, press « to open it. Type a question in the box at the top and press Enter. Shift+Enter adds a line. The answer appears under the box as it is written.
+When a session or a File transcript ends, or you open an earlier one, the Questions panel shows beside the transcript. If you folded it away earlier, press « to open it. Type a question in the box at the top and press Enter. Shift+Enter adds a line. The answer appears under the box as it is written.
 
 What it needs and sends:
 
@@ -108,13 +126,13 @@ How it answers:
 The panel:
 
 - It holds every answer, newest at the top, with the question, the time you asked and the files sent. You can ask another question before the last one is answered.
-- Items stay until the next session starts or you reload the page. The page does not load them again, but `transcripts/NAME-model.md` keeps every answer. Each entry has the question, the answer, the names of the files sent, the model and what the call used.
-- With Claude, it shows the estimated cost of the session so far, Tidy up included. The count starts again if you restart `live.py`.
+- `transcripts/NAME-model.md` keeps every answer, and they show again when you open the session. Each entry has the question, the answer, the names of the files sent, the model and what the call used.
+- With Claude, it shows the estimated cost of the session so far, Tidy up included. The count starts again if you restart `live.py`. For an earlier session, it covers only the time since then.
 - Press » beside "Questions" to fold the panel away, and « to open it again.
 
 ### Transcribe a file in the page
 
-Pick File at the top, choose an M4A, MP3 or WAV file, then press Transcribe. You can also drop a file on the page. Each paragraph gets its time.
+Pick File on the start page, choose an M4A, MP3 or WAV file, then press Transcribe. You can also drop a file on the page. Each paragraph gets its time.
 
 Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and so on. It needs step 2 in [SETUP.md](SETUP.md). Until then the box does not show.
 
@@ -135,7 +153,7 @@ How the draft works:
 - Each point links to one sentence. The transcript saves times only for paragraphs, so a sentence's time is an estimate, usually within 2 seconds. It plays from a second early to make up for this.
 - Any model can miss things or get them wrong. Small models do so more in long calls. Check the draft before you share it.
 - The draft has a set layout, which a small model may not follow. If a draft comes back empty or muddled, try another model.
-- The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change.
+- The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change. Press "Show draft" to see it again.
 - If you use Claude and it declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so.
 
 Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
