@@ -66,6 +66,7 @@ The start page lists every session that has a transcript, newest first. Click on
 
 - The strip on each session shows who spoke when. You are above the line and everyone else is below it. A column's height is the length of the word said then, not how loud it was. A gap is a silence.
 - The title is the `Context:` line in your notes. Without one, it is the name of the file it came from, or the first words said.
+- A session that still records is not in the list, so a second tab cannot open it.
 - The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
 
 ### Name the speakers
