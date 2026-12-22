@@ -13,6 +13,9 @@ from urllib.parse import urlsplit
 # Exit codes from claude.py and model_server.py
 MODEL_MISSING, TOO_LONG, NO_KEY, OFFLINE, REFUSED, REJECTED = 3, 4, 5, 6, 7, 8
 USAGE_MARK = "\x1e"  # the scripts print this on each side of what the call used, as JSON, to keep it apart from the answer
+NUMBERED = re.compile(r"Speaker \d+")
+# The names the user gave on the page. Its wording is unlike anything they would type, because the app may rewrite it
+SPEAKERS_LINE = re.compile(r"^Speakers named in Verbatim: (.+)$", re.MULTILINE)
 CONTEXT = re.compile(r"context\s*:\s*", re.IGNORECASE)  # starts a line of notes that says what the session is
 SENTENCE_END = re.compile(r"(?:(?<=[.?!])|(?<=[.?!][\"')”’]))\s+")  # the space after a sentence
 LEAD = 1  # seconds. A sentence's time is an estimate, as often late as early, so play from a little before it
@@ -198,9 +201,26 @@ def format_clock(start: float) -> str:
     return f"[{hours:02}:{minutes:02}:{seconds:02}]"
 
 
+def speaker_names(text: str) -> list[str]:
+    """Return the names the user gave to speakers, from the line of a saved transcript that lists them."""
+    line = SPEAKERS_LINE.search(text)
+    return [name.strip() for name in line[1].split(",") if name.strip()] if line else []
+
+
+def session_title(text: str, notes: str) -> str:
+    """Return what to call a session: its "Context:" note, or the file it came from, or its first words."""
+    for note in notes.splitlines():
+        if (match := CONTEXT.match(note.strip())) and (said := note.strip()[match.end() :]):
+            return said[0].upper() + said[1:]
+    if source := re.match(r"# Transcript of (.+), \d+ \w+ \d{4}, \d\d:\d\d$", text, re.MULTILINE):
+        return source[1]
+    return " ".join(" ".join(line.text for line in read_transcript(text)[:3]).split()[:9])
+
+
 def read_transcript(text: str) -> list[Line]:
     """Read the paragraphs of a transcript that live.py saved."""
-    found = re.findall(r"^\[(\d+):(\d\d):(\d\d)\] (?:(You|Them|Speaker \d+): )?(.*)$", text, re.MULTILINE)
+    speakers = "|".join(["You", "Them", r"Speaker \d+", *map(re.escape, speaker_names(text))])
+    found = re.findall(rf"^\[(\d+):(\d\d):(\d\d)\] (?:({speakers}): )?(.*)$", text, re.MULTILINE)
     return [Line(int(h) * 3600 + int(m) * 60 + int(s), speaker, words) for h, m, s, speaker, words in found]
 
 
@@ -256,6 +276,10 @@ def build_prompt(lines: list[Line], notes: str) -> tuple[str, str]:
         system, todo = SPEAKERS_PROMPT, '"- TODO Speaker 1: ..."'
     else:
         system, todo = MICROPHONE_PROMPT, '"- TODO: ..."'
+    named = next((line.speaker for line in lines if line.speaker not in {"", "You", "Them"} and not NUMBERED.fullmatch(line.speaker)), None)
+    if named:  # the user has named the speakers, so the prompt must not call them numbers
+        system = system.replace("are numbered, such as", "are named, such as").replace("the numbered speaker", "another speaker")
+        system, todo = system.replace("Speaker 1", named), todo.replace("Speaker 1", named)
     parts += ["", f"Write the tidy notes. {request}", f"Write every promised action as a TODO, such as {todo}."]
     return system, "\n".join(parts)
 
@@ -265,7 +289,8 @@ def read_point(text: str, lines: list[Line]) -> Point:
     cited = [int(number) for group in re.findall(r"\[([\d\s,;–-]+)\]", text) for number in re.findall(r"\d+", group)]
     source = next((number - 1 for number in cited if 1 <= number <= len(lines)), None)
     text = re.sub(r"\s*\[[\d\s,;–-]+\]", "", text).strip()
-    job = re.match(r"TODO(?:\s+(You|Them|Speaker \d+))?\s*:\s*|TODO\s+", text)
+    named = "|".join(re.escape(name) for name in {line.speaker for line in lines} - {""})
+    job = re.match(rf"TODO(?:\s+(You|Them|Speaker \d+{'|' + named if named else ''}))?\s*:\s*|TODO\s+", text)
     who = ""
     if job:
         text = text[job.end() :]
@@ -311,3 +336,29 @@ def format_draft(draft: Draft, lines: list[Line], started: datetime, writer: str
             rows.append(f"- {box}{name}{point.text}{time}{mark}")
         parts += [f"## {topic.title}", "\n".join(rows)]
     return "\n\n".join(part for part in parts if part) + "\n"
+
+
+def read_draft(markdown: str, lines: list[Line]) -> tuple[Draft, str] | None:
+    """Read a saved draft back, with the name of the model that wrote it. Returns None if it has no points.
+
+    It is the reverse of format_draft. A point's time finds its sentence, so the page can play it as it did at first.
+    """
+    writer = re.search(r"^Draft by (.+)\. Check it against the transcript\.$", markdown, re.MULTILINE)
+    named = "|".join(["You", "Them", r"Speaker \d+", *(re.escape(line.speaker) for line in lines if line.speaker)])
+    point = re.compile(rf"- (\[[ x]\] )?(?:({named}): )?(.*?)(?: (\[\d+:\d\d:\d\d\]))?(?: \((Check who|No source)\))?")
+    times = [format_clock(line.start) for line in lines]
+    summary: list[str] = []
+    topics: list[Topic] = []
+    for row in map(str.strip, markdown[writer.end() if writer else 0 :].splitlines()):
+        if row.startswith("## "):
+            topics.append(Topic(row[3:], []))
+        elif topics and (found := point.fullmatch(row)):
+            box, who, text, time, mark = found.groups()
+            if who and not box:  # only a job says whose it is, so this name is part of the point
+                who, text = "", f"{who}: {text}"
+            topics[-1].points.append(Point(text, times.index(time) if time in times else None, bool(box), who or "", mark or ""))
+        elif row and not topics and not row.startswith("# "):
+            summary.append(row)
+    if not any(topic.points for topic in topics):
+        return None
+    return Draft(" ".join(summary), topics), writer[1] if writer else "A model"

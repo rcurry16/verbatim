@@ -356,3 +356,37 @@ def test_a_wrong_language_shows_the_models_words_if_they_list_no_codes():
     assert tidy.language_error("zz", "No such language.", "Change --language.") == (
         'The model does not know the language code "zz". The model said: No such language. Change --language.'
     )
+
+
+def test_named_speakers_are_read_and_a_colon_in_the_text_is_not_a_name():
+    text = "# T\n\nSpeakers named in Verbatim: Dana, J.R.\n\n[00:00:01] Dana: Hello.\n\n[00:00:02] J.R.: Hi.\n\n[00:00:03] Note: buy milk.\n"
+    assert [(line.speaker, line.text) for line in tidy.read_transcript(text)] == [("Dana", "Hello."), ("J.R.", "Hi."), ("", "Note: buy milk.")]
+
+
+def test_the_model_is_told_the_speakers_names_and_a_job_can_be_theirs():
+    lines = [tidy.Line(0, "You", "Can you ring?"), tidy.Line(3, "Dana", "I will.")]
+    system, user = tidy.build_prompt(lines, "")
+    assert 'The other people are named, such as "Dana".' in system
+    assert "Speaker 1" not in system + user
+    assert '"- TODO You: ..." or "- TODO Dana: ..."' in user
+    assert tidy.read_point("TODO Dana: ring them. [2]", lines) == tidy.Point("ring them.", 1, True, "Dana", "")
+
+
+def test_a_saved_draft_reads_back_as_it_was_written():
+    lines = [tidy.Line(0, "You", "One."), tidy.Line(4, "Dana", "Two."), tidy.Line(9, "Dana", "Three.")]
+    draft = tidy.Draft(
+        "It went well.",
+        [
+            tidy.Topic("Beds", [tidy.Point("They are built.", 0, False, "", ""), tidy.Point("Ring them.", 1, True, "Dana", "Check who")]),
+            tidy.Topic("Water", [tidy.Point("Not discussed.", None, False, "", "No source"), tidy.Point("Wait: see.", 2, True, "", "")]),
+        ],
+    )
+    markdown = tidy.format_draft(draft, lines, datetime(2026, 12, 7, 20, 53), "Qwen3.5")
+    assert tidy.read_draft(markdown, lines) == (draft, "Qwen3.5")
+    assert tidy.read_draft("", lines) is None
+
+
+def test_a_name_in_a_point_that_is_not_a_job_stays_in_the_text():
+    lines = [tidy.Line(0, "Maya", "Tuesday is best.")]
+    draft = tidy.Draft("", [tidy.Topic("Day", [tidy.Point("Maya: prefers Tuesday.", 0, False, "", "")])])
+    assert tidy.read_draft(tidy.format_draft(draft, lines, datetime(2026, 12, 7), "M"), lines) == (draft, "M")
