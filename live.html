@@ -10,71 +10,150 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234338ca'/%3E%3Cpath d='M9 13v6M16 8v16M23 12v8' stroke='%23fff' stroke-width='3.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
+  /* Each voice has two colours. --speaker-N is dark or light enough for text, and --pixel-N is brighter, for the strips. You are always 1 */
   :root {
     color-scheme: light dark;
-    --page: #f9fafb; --bar: #ffffff; --ink: #18212b; --quiet: #5c6875; --unsure: #74808d;
-    --line: #dde2e7; --accent: #4338ca; --on-accent: #ffffff; --flash: #e0e7ff; --rec: #c62828;
-    --speaker-1: var(--accent); --speaker-2: #0f6e66; --speaker-3: #8a5108; --speaker-4: #2f6f14; --speaker-5: #b4234f;
+    --page: #f1f1ef; --bar: #ffffff; --ink: #171717; --quiet: #60605c; --unsure: #6f6f6a; --faint: #e5e5e1;
+    --line: #d6d6d2; --accent: #1d47e0; --on-accent: #ffffff; --flash: #dfe5ff; --rec: #171717; --on-rec: #ffffff;
+    --speaker-1: #1d47e0; --speaker-2: #c22a14; --speaker-3: #0b7040; --speaker-4: #7438ad; --speaker-5: #7a5800;
+    --pixel-1: #3a62ff; --pixel-2: #ec4a32; --pixel-3: #18a35f; --pixel-4: #9a5fd6; --pixel-5: #c08a00;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --page: #12171d; --bar: #1a2129; --ink: #e9edf1; --quiet: #9aa6b2; --unsure: #8b97a3;
-      --line: #2c3640; --accent: #a5b4fc; --on-accent: #0b1218; --flash: #312e81; --rec: #ef6b6b;
-      --speaker-2: #5fd3c4; --speaker-3: #f2b35c; --speaker-4: #9bd46a; --speaker-5: #f28bab;
+      --page: #131313; --bar: #1e1e1e; --ink: #f2f2f0; --quiet: #a8a8a4; --unsure: #9b9b97; --faint: #2c2c2c;
+      --line: #393939; --accent: #93a8ff; --on-accent: #131313; --flash: #2a3365; --rec: #f2f2f0; --on-rec: #131313;
+      --speaker-1: #93a8ff; --speaker-2: #ff8a74; --speaker-3: #5bd698; --speaker-4: #c9a4f5; --speaker-5: #e5bb5c;
+      --pixel-1: #7d97ff; --pixel-2: #ff6f55; --pixel-3: #3ecf83; --pixel-4: #b388eb; --pixel-5: #d9a93a;
     }
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   body { margin: 0; height: 100dvh; display: flex; flex-direction: column; background: var(--page); color: var(--ink);
-         font: 16px/1.5 system-ui, sans-serif; }
-  main { flex: 1; min-height: 0; overflow: auto; }
+         font: 16px/1.5 "Avenir Next", system-ui, sans-serif; }
+  main { flex: 1; min-height: 0; }
+  canvas { display: block; width: 100%; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-  #empty { max-width: 44rem; margin: 0 auto; padding: 22vh 1.5rem 3rem; }
-  #empty h1 { margin: 0 0 0.5rem; font-size: 2.25rem; line-height: 1.2; font-weight: 650; letter-spacing: -0.02em; }
-  #empty p { margin: 0; max-width: 32rem; color: var(--quiet); font-size: 1.1rem; }
-  #empty #wordmark { margin-bottom: 0.75rem; color: var(--accent); font-weight: 650; letter-spacing: 0.02em; }
+  /* The start page: a new session on the left, earlier ones on the right */
+  #start { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 1.5rem; padding: 1.5rem; }
+  #new { align-self: start; max-height: 100%; overflow: auto; padding: 1.4rem; border-radius: 20px; background: var(--bar); }
+  h2 { margin: 0; font-size: 1.05rem; font-weight: 650; }
+  #new h2 { margin-bottom: 1rem; font-size: 1.45rem; letter-spacing: -0.02em; }
+  #modes { min-width: 0; margin: 0; padding: 0; border: 0; }
+  #mode-choice { display: grid; gap: 0.25rem; }
+  #mode-choice label { position: relative; padding: 0.6rem 0.85rem; border-radius: 12px; line-height: 1.35; font-weight: 600; cursor: pointer; }
+  #mode-choice span { display: block; color: var(--quiet); font-size: 0.88rem; font-weight: 400; }
+  #mode-choice input { position: absolute; opacity: 0; pointer-events: none; }
+  #mode-choice label:hover, #mode-choice label:has(:checked) { background: var(--faint); }
+  #mode-choice label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: -2px; }
+  #source { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; }
+  #source select { flex: 1; min-width: 0; }
+  #file-pick { display: block; margin-top: 0.9rem; padding: 0.6rem 0.9rem; border: 1px dashed var(--quiet); }
+  #file-pick, #reference-pick { position: relative; border-radius: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+  #file-pick input, #reference-pick input { position: absolute; opacity: 0; pointer-events: none; }
+  #file-pick:has(:focus-visible), #reference-pick:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; }
+  #modes .check { margin-top: 0.8rem; }
+  .check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
+  #run { margin-top: 1.1rem; }
+  #run #toggle { width: 100%; font-size: 1.05rem; }
+  #run #activity { margin-top: 0.7rem; }
+  #mode-hint, #dock-hint { margin: 0.9rem 0 0; color: var(--quiet); font-size: 0.9rem; }
+  #old { min-height: 0; overflow: auto; padding: 0 0.25rem 1rem; }
+  .list-head { display: flex; justify-content: space-between; align-items: baseline; margin: 0.9rem 0.9rem 0.4rem; }
+  .when, .files, .small { font-size: 0.85rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  #sessions { margin: 0; padding: 0; list-style: none; }
+  #sessions button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.3rem 1rem; width: 100%; padding: 0.85rem 0.9rem 1rem;
+                     border: 0; border-radius: 20px; background: none; color: inherit; text-align: left; font-weight: 400; }
+  #sessions button:hover { background: var(--bar); }
+  #sessions b { overflow: hidden; font-size: 1.1rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  #sessions canvas { grid-column: 1 / -1; height: 65px; }
+  #sessions-problem { margin: 0 0.9rem; color: var(--quiet); }
+  #sessions-problem:empty { display: none; }
+
+  /* While a session records */
+  #band { display: flex; align-items: center; gap: 1.75rem; padding: 0.9rem 1.75rem; border-bottom: 1px solid var(--line); background: var(--bar); }
+  #band #activity { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; column-gap: 0.6rem; }
+  #band #timer { font-size: 2.2rem; line-height: 1.1; font-weight: 550; letter-spacing: -0.03em; }
+  #band #activity-text { grid-column: 1 / -1; font-size: 0.9rem; }
+  #levels { flex: 1; min-width: 0; display: flex; gap: 1.5rem; }
+  #wave { height: 89px; }
+  #activity { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; color: var(--quiet); }
+  #timer { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .rec { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--pixel-2); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  .meter { display: none; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--quiet); }
+  .meter i { display: block; width: 7rem; height: 6px; border-radius: 3px; background: var(--faint); overflow: hidden; }
+  .meter b { display: block; height: 100%; background: var(--pixel-1); transform-origin: left; transform: scaleX(0); transition: transform 0.1s; }
+  #call-meter b { background: var(--pixel-2); }
+
+  /* After it, and for an earlier one */
+  #head { padding: 0.9rem 1.75rem 0.8rem; border-bottom: 1px solid var(--line); background: var(--bar); }
+  .head-row { display: flex; align-items: center; gap: 0.9rem; }
+  #session-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; text-overflow: ellipsis; white-space: nowrap; }
+  #session-when { white-space: nowrap; }
+  #strip { margin-top: 0.8rem; }
+  #play { flex: none; width: 2.9rem; min-width: 0; padding: 0; height: 2.9rem; }
+  #track { position: relative; flex: 1; min-width: 0; }
+  #track[role=slider] { cursor: pointer; }
+  #track canvas { height: 65px; }
+  #track i { position: absolute; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--ink); }
+  #player-time { font-size: 0.9rem; color: var(--quiet); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #speed { padding: 0.25rem 0.4rem; font-size: 0.85rem; }
+  #voices-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.5rem; margin-top: 0.4rem; }
+  #voices { display: contents; }
+  button.voice { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; min-height: 0; padding: 0.15rem 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0;
+                 background: none; color: inherit; font-size: 0.95rem; font-weight: 550; }
+  button.voice:disabled { opacity: 1; }
+  .voice .when { font-weight: 400; }
+  button.voice:enabled:hover { border-bottom-color: currentColor; }
+  .cell { width: 0.65rem; height: 0.65rem; border-radius: 1px; background: var(--who); }
+  #voices input { width: 10rem; padding: 0.15rem 0.5rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--page); color: inherit; font: inherit; font-size: 0.95rem; }
+
+  #status-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0; padding: 0.6rem 1.75rem; font-size: 0.95rem; color: var(--quiet); }
+  #status-row:has(> #status:empty) { display: none; }
 
   #panes { height: 100%; display: flex; }
-  :where(#panes) > section { flex: 2 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 1.75rem 2rem 1.25rem; }
-  #panes h2 { margin: 0 0 0.9rem; font-size: 1rem; font-weight: 650; }
-  #notes-pane { display: flex; flex-direction: column; background: var(--bar); }
-  #fold-notes, #fold-questions { font-size: 1.4rem; line-height: 1; }
+  :where(#panes) > section { flex: 2 1 0; min-width: 0; min-height: 0; overflow: auto; padding: 1.5rem 1.75rem; }
+  #panes h2 { margin: 0 0 0.9rem; }
+  .pane-head { display: flex; justify-content: space-between; align-items: baseline; }
+  #notes-pane { display: flex; flex-direction: column; }
+  #fold-notes, #fold-questions { font-size: 1.4rem; line-height: 1; text-decoration: none; }
   /* A folded pane shrinks to a strip with the button that opens it again */
   #panes > section.folded { flex: none; width: 3.25rem; padding-inline: 0; align-items: center; }
   .folded > :not(.pane-head), .folded h2 { display: none; }
   #notes { flex: 1; min-height: 0; width: 100%; padding: 0; border: 0; outline: 0; resize: none; background: none;
-           color: inherit; font: inherit; font-size: 1.1rem; line-height: 1.7; caret-color: var(--accent); }
+           color: inherit; font: inherit; line-height: 1.7; caret-color: var(--accent); }
   #notes::placeholder { color: var(--unsure); opacity: 1; }
   #notes-status { margin: 0 0 0.9rem; font-weight: 650; color: var(--accent); }
   #notes-status:empty { display: none; }
-  /* The scroll padding keeps a paragraph that is played clear of the player, which sticks above the pane's own padding */
-  #transcript-pane { flex-grow: 3; display: flex; flex-direction: column; border-left: 1px solid var(--line); scroll-padding: 1rem 0 6.5rem; }
-  #transcript { flex: 1 0 auto; }  /* so the wave and player stay at the bottom of the pane, not under the last paragraph */
-  .pane-head { display: flex; justify-content: space-between; align-items: baseline; }
+  #transcript-pane { flex-grow: 4; margin-block: 1rem; border-radius: 20px; background: var(--bar); scroll-padding: 1rem 0; }
 
   /* Only the items scroll, so the question box stays in view */
-  #questions-pane { flex: none; width: clamp(18rem, 27vw, 26rem); display: flex; flex-direction: column; padding-inline: 1.25rem;
-                 overflow: hidden; border-left: 1px solid var(--line); background: var(--bar); }
-  #questions-pane h2 { margin-bottom: 0.5rem; }
+  #questions-pane { flex: none; width: clamp(18rem, 27vw, 24rem); display: flex; flex-direction: column; overflow: hidden; }
   #ask-area { flex: none; padding-bottom: 0.9rem; border-bottom: 1px solid var(--line); }
-  #ask-row { display: flex; align-items: flex-end; gap: 0.6rem; }
-  #question { flex: 1; min-width: 0; max-height: 8rem; padding: 0.45rem 0.8rem; border: 1px solid var(--line); border-radius: 8px;
-              resize: none; field-sizing: content; background: var(--page); color: inherit; font: inherit; }
+  #ask-row { display: flex; align-items: flex-end; gap: 0.5rem; }
+  #question { flex: 1; min-width: 0; max-height: 8rem; padding: 0.55rem 0.85rem; border: 1px solid var(--line); border-radius: 12px;
+              resize: none; field-sizing: content; background: var(--bar); color: inherit; font: inherit; }
   #question::placeholder { color: var(--unsure); opacity: 1; }
-  #ask-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 1rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--quiet); }
-  #cost { margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--quiet); }
+  #ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 1.1rem; margin: 0.6rem 0 0.4rem; font-size: 0.9rem; }
+  #reference-source { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
+  #reference-pick { max-width: 12rem; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  #reference-remove { padding: 0 0.3rem; color: var(--quiet); font-size: 1.25rem; line-height: 1; text-decoration: none; }
+  #sent { font-size: 0.85rem; color: var(--quiet); }
+  #sent summary { cursor: pointer; }
+  #sent p { margin: 0.3rem 0 0; }
+  #cost { margin: 0.3rem 0 0; font-size: 0.85rem; color: var(--quiet); }
   #cost:empty, .files:empty { display: none; }
   /* keepPlace() holds the list still. Not every browser does it alone, so it is off where one does */
-  #items { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; margin-inline: -1.25rem; padding: 0 1.25rem; }
+  #items { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; margin-inline: -0.75rem; padding: 0.75rem 0.75rem 0; }
   .item { padding: 0.9rem 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
   .item:last-child { border-bottom: 0; }
   .item header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 0.75rem; }
-  .item h3 { margin: 0; color: var(--accent); font-size: 0.9rem; font-weight: 650; }
-  .when, .files { font-size: 0.85rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .item h3 { margin: 0; font-size: 0.9rem; font-weight: 650; }
   .item p { margin: 0.35rem 0 0; }
   .asked { font-size: 0.9rem; color: var(--quiet); white-space: pre-wrap; }
-  .said { font-size: 1.1rem; white-space: pre-wrap; }
+  .said { white-space: pre-wrap; }
 
   #draft { max-width: 42rem; margin: 0 auto; }
   #draft h1 { margin: 0 0 0.5rem; font-size: 1.75rem; line-height: 1.2; font-weight: 650; letter-spacing: -0.02em; }
@@ -86,15 +165,14 @@
   #draft b { color: var(--accent); font-weight: 650; }
   .mark { font-size: 0.85rem; font-weight: 650; white-space: nowrap; }
 
-  .paragraph { margin: 0 0 1.5rem; padding-left: 1rem; border-left: 3px solid transparent; }
-  .paragraph.playing { border-left-color: var(--accent); }
-  .paragraph.found { border-radius: 8px; background: var(--flash); box-shadow: 0 0 0 0.5rem var(--flash); }
-  .paragraph header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem; }
-  .paragraph p { margin: 0; max-width: 44rem; font-size: 1.35rem; line-height: 1.55; overflow-wrap: break-word; }
-  .paragraph .gap { margin: 0 0 0.6rem; font-size: 0.8rem; color: var(--quiet); }
-  .pill { padding: 0.05rem 0.6rem; border: 1.5px solid currentColor; border-radius: 999px; color: var(--who);
-          font-size: 0.8rem; font-weight: 650; white-space: nowrap; }
-  button.at { min-width: 0; padding: 0; border: 0; background: none; color: var(--quiet); font-size: 0.85rem;
+  .paragraph { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 0 1rem; margin: 0 -0.75rem 0.6rem; padding: 0.4rem 0.75rem; border-radius: 12px; }
+  .paragraph.playing { background: var(--faint); }
+  .paragraph.found { background: var(--flash); }
+  .paragraph header { display: flex; flex-direction: column; align-items: flex-start; padding-top: 0.25rem; }
+  .paragraph p { margin: 0; max-width: 42rem; font-size: 1.3rem; line-height: 1.5; overflow-wrap: break-word; }
+  .paragraph .gap { grid-column: 1 / -1; margin: 0 0 0.6rem; font-size: 0.8rem; color: var(--quiet); }
+  .pill { max-width: 100%; overflow: hidden; color: var(--who); font-size: 0.92rem; line-height: 1.35; font-weight: 700; text-overflow: ellipsis; }
+  button.at { min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--quiet); font-size: 0.85rem;
               font-weight: inherit; font-variant-numeric: tabular-nums; }
   button.at:disabled { opacity: 1; }
   button.at:enabled:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
@@ -105,127 +183,107 @@
   @keyframes appear { from { opacity: 0; } }
   @keyframes flash { 0%, 30% { background: var(--flash); } }
 
-  /* The wave while recording, then the player, float at the bottom of the transcript */
-  #dock { position: sticky; bottom: 1.25rem; width: min(40rem, 100%); margin: 1rem auto 0; padding: 0.5rem 0.9rem 0.5rem 0.5rem;
-          border: 1px solid var(--line); border-radius: 999px; background: var(--bar); box-shadow: 0 6px 24px #0002; }
-  #dock:has(> #wave[hidden]):has(> #player[hidden]) { display: none; }
-  #wave { display: block; width: 100%; height: 2.5rem; }
-  #player { display: flex; align-items: center; gap: 0.8rem; }
-  #play { flex: none; width: 2.4rem; height: 2.4rem; min-width: 0; padding: 0; border-radius: 50%; font-size: 0.85rem; }
-  #track { position: relative; flex: 1; height: 1.6rem; border-radius: 6px; background: var(--line); overflow: hidden; cursor: pointer; }
-  #track b { position: absolute; top: 25%; bottom: 25%; min-width: 2px; border-radius: 3px; background: var(--who); }
-  #track i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); }
-  #player-time { font-size: 0.9rem; color: var(--quiet); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  #speed { padding: 0.25rem 0.4rem; font-size: 0.85rem; }
-
-  #top { background: var(--bar); border-bottom: 1px solid var(--line); }
-  #top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; padding: 0.6rem 1.5rem; }
-  #top-row .grow { flex: 1; }
-  #toggle { margin-left: auto; }  /* far right on its row, also when a narrow window wraps the bar */
-  #tidy { min-width: 8rem; }  /* so "Tidying" doesn't shrink it */
-  #status-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0; padding: 0 1.5rem 0.6rem;
-                font-size: 0.95rem; color: var(--quiet); }
-  #status-row:has(> #status:empty) { display: none; }
-  button, select { font: inherit; border-radius: 8px; padding: 0.6rem 1.1rem; cursor: pointer; }
-  button { min-width: 6.5rem; border: 2px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 650; }
-  button.second { background: transparent; color: var(--accent); }
-  button.running { border-color: var(--rec); background: var(--rec); color: var(--on-accent); }
-  button.small { min-width: 0; padding: 0.45rem 0.8rem; border: 1px solid var(--line); background: none; color: var(--ink);
-                 font-weight: 500; font-size: 0.95rem; }
-  button.plain { min-width: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: inherit;
+  button, select { font: inherit; border-radius: 12px; padding: 0.55rem 1.1rem; cursor: pointer; }
+  button { min-width: 6.5rem; min-height: 2.8rem; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 650; white-space: nowrap; }
+  button.running { border-color: var(--rec); background: var(--rec); color: var(--on-rec); }
+  button.small { min-width: 0; padding: 0.45rem 0.95rem; border-color: var(--line); background: none; color: var(--ink); font-size: 1rem; font-weight: 500; }
+  button.small:enabled:hover { border-color: var(--quiet); }
+  button.plain { min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: inherit;
                  text-decoration: underline; text-underline-offset: 3px; }
-  button.time { min-width: 0; padding: 0.1rem 0.45rem; border: 1px solid var(--line); border-radius: 6px; background: none;
+  button.time { min-width: 0; min-height: 0; padding: 0.1rem 0.45rem; border-color: var(--line); border-radius: 6px; background: none;
                 color: var(--accent); font-size: 0.85rem; font-weight: inherit; font-variant-numeric: tabular-nums; }
   button.time:hover, button.time[aria-pressed=true] { background: var(--flash); color: var(--ink); }
   select { max-width: 18rem; border: 1px solid var(--line); background: var(--page); color: var(--ink); padding-inline: 0.75rem; }
   button:disabled, select:disabled { opacity: 0.55; cursor: default; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .meter { display: none; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--quiet); }
-  .meter i { display: block; width: 5rem; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
-  .meter b { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform 0.1s; }
-
-  #modes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.75rem; min-width: 0; margin: 0; padding: 0; border: 0; }
-  #mode-choice { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--line); }
-  #mode-choice label { position: relative; padding: 0.4rem 0.95rem; border-radius: 7px; color: var(--quiet); cursor: pointer; }
-  #mode-choice input { position: absolute; opacity: 0; pointer-events: none; }
-  #mode-choice label:has(:checked) { background: var(--bar); color: var(--ink); font-weight: 650; box-shadow: 0 1px 2px #0003; }
-  #mode-choice label:has(:disabled) { opacity: 0.55; cursor: default; }
-  #mode-choice label:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
-  #source, #file-source { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; font-size: 0.95rem; color: var(--quiet); }
-  #file-pick, #reference-pick { position: relative; max-width: 22rem; padding: 0.45rem 0.8rem; border: 1px dashed var(--quiet); border-radius: 8px;
-               overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-  #file-pick input, #reference-pick input { position: absolute; opacity: 0; pointer-events: none; }
-  #file-pick:has(:focus-visible), #reference-pick:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; }
-  #reference-pick:has(:disabled) { opacity: 0.55; cursor: default; }
-  #reference-source { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
-  #reference-pick { max-width: 14rem; padding: 0.2rem 0.6rem; }
-  #source { gap: 0.4rem; }
-  #call-app { max-width: 10rem; }  /* a long app name must not push Start to a second row */
-  #reference-remove { padding: 0.3rem; color: var(--quiet); font-size: 1.25rem; line-height: 1; text-decoration: none; }
-  .check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.95rem; color: var(--ink); }
-  .check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
-  #dock-hint { flex-basis: 100%; margin: 0; font-size: 0.95rem; color: var(--quiet); }  /* too long to share the row, so it goes under the controls */
-  #modes[hidden] ~ #dock-hint { display: none; }  /* it goes with the mode switch while a session records */
+  h2:focus { outline: 0; }  /* focus moves there with the view, so a keyboard or screen reader starts from the right place */
   /* What is not set up does not show at all. SETUP.md and "live.py --check" say how to add it */
-  .no-model :is(#tidy, #questions-pane), .no-speakers :is(#label, label:has(#speakers)), #mode-choice label:has([disabled]) { display: none; }
-  #activity { display: flex; align-items: center; gap: 0.5rem; font-size: 0.95rem; color: var(--quiet); }
-  #timer { color: var(--ink); font-size: 1.05rem; font-variant-numeric: tabular-nums; }
-  .rec { width: 0.65rem; height: 0.65rem; border-radius: 50%; background: var(--rec); animation: pulse 1.4s infinite; }
-  @keyframes pulse { 50% { opacity: 0.35; } }
+  .no-model :is(#tidy, #ask-area, #questions-pane:not(:has(.item))), .no-speakers :is(#label, label:has(#speakers)), #mode-choice label:has([disabled]) { display: none; }
   body.dropping main { outline: 3px dashed var(--accent); outline-offset: -0.75rem; }
 
   /* The panes stack. Each keeps a usable height, so the page scrolls if they do not all fit */
   @media (width < 60rem) {
+    main { overflow: auto; }
+    #start { display: block; }
+    #new { max-height: none; margin-bottom: 1.5rem; }
+    .head-row, #band { flex-wrap: wrap; }
+    #session-title { flex-basis: 12rem; }
+    #track, #levels { flex-basis: 16rem; }
     #panes { flex-direction: column; }
-    :where(#panes) > section { min-height: 12rem; padding: 1.5rem 1.25rem; }
-    #transcript-pane { border-left: 0; border-top: 1px solid var(--line); }
-    #questions-pane { flex: 3 1 0; width: auto; min-height: 24rem; border-left: 0; border-top: 1px solid var(--line); }
+    :where(#panes) > section { min-height: 12rem; padding: 1.25rem; }
+    #transcript-pane { margin: 0 1rem; }
+    #questions-pane { flex: 3 1 0; width: auto; min-height: 24rem; }
     #panes > section.folded { flex: none; width: auto; min-height: 0; padding-block: 0.5rem; }
   }
   @media (prefers-reduced-motion: reduce) {
     .word, .word.added, .meter b, .rec { animation: none; transition: none; }
     #wave { display: none; }
-    #dock:has(> #player[hidden]) { display: none; }
     .meter { display: flex; }
   }
 </style>
 </head>
 <body>
-<header id="top">
-  <div id="top-row">
-    <fieldset id="modes">
-      <legend class="visually-hidden">Record</legend>
-      <div id="mode-choice">
-        <label><input type="radio" name="mode" value="me" checked>Me</label>
-        <label><input type="radio" name="mode" value="call" disabled>Call</label>
-        <label><input type="radio" name="mode" value="listen" disabled>Listen</label>
-        <label><input type="radio" name="mode" value="file">File</label>
-      </div>
-      <label id="source" hidden>App <select id="call-app"></select></label>
-      <div id="file-source" hidden>
-        <label id="file-pick"><input type="file" id="file" accept=".m4a,.mp3,.wav"><span id="file-name">Choose a file</span></label>
-        <label class="check"><input type="checkbox" id="speakers" disabled> Label speakers</label>
-      </div>
-      <label class="check"><input type="checkbox" id="clean"> Remove filler words</label>
-    </fieldset>
-    <span id="activity" hidden><span class="rec" id="rec"></span><span id="timer">00:00</span><span id="activity-text"></span></span>
-    <span class="meter" id="mic-meter" hidden>Mic <i><b id="mic-level"></b></i></span>
-    <span class="meter" id="call-meter" hidden><span id="call-name"></span> <i><b id="call-level"></b></i></span>
-    <span class="grow"></span>
+<h1 class="visually-hidden">Verbatim</h1>
+<section id="band" aria-label="Recording" hidden>
+  <div id="levels">
+    <canvas id="wave" aria-hidden="true"></canvas>
+    <span class="meter" id="mic-meter">Mic <i><b id="mic-level"></b></i></span>
+    <span class="meter" id="call-meter"><span id="call-name"></span> <i><b id="call-level"></b></i></span>
+  </div>
+</section>
+<header id="head" hidden>
+  <div class="head-row">
+    <button id="to-sessions" class="small">‹ Sessions</button>
+    <h2 id="session-title" tabindex="-1"></h2>
+    <span id="session-when" class="when"></span>
+    <button id="show-draft" class="small" hidden>Show draft</button>
     <button id="copy-transcript" class="small" hidden>Copy transcript</button>
     <button id="copy" class="small" hidden>Copy notes</button>
-    <button id="back" class="second" hidden>Back to my notes</button>
-    <button id="tidy" class="second" hidden>Tidy up</button>
-    <button id="toggle" title="Shortcut: Ctrl+Shift+S">Start</button>
-    <p id="dock-hint" hidden>In a Safari tab, Safari mutes you in the call. Use Verbatim from the Dock instead.</p>
+    <button id="back" class="small" hidden>Back to my notes</button>
+    <button id="tidy" hidden>Tidy up</button>
   </div>
-  <p id="status-row"><span id="status" role="status"></span><button class="plain" id="reveal" hidden>Show in Finder</button></p>
+  <div class="head-row" id="strip">
+    <button id="play" class="small" aria-label="Play">▶</button>
+    <div id="track" role="slider" tabindex="0" aria-label="Position in the recording" aria-valuemin="0"><canvas></canvas><i></i></div>
+    <span id="player-time">0:00 / 0:00</span>
+    <select id="speed" aria-label="Speed">
+      <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+    </select>
+  </div>
+  <div id="voices-row"><div id="voices"></div><button class="plain" id="label" hidden>Label speakers</button></div>
 </header>
+<p id="status-row"><span id="status" role="status"></span><button class="plain" id="reveal" hidden>Show in Finder</button></p>
 <main>
-  <div id="empty">
-    <p id="wordmark">Verbatim</p>
-    <h1 id="empty-title">Press Start and talk</h1>
-    <p id="empty-text">Your words appear here as you speak. The text and audio are saved on this Mac, in the transcripts folder.</p>
+  <div id="start">
+    <section id="new" aria-labelledby="new-title">
+      <h2 id="new-title">New session</h2>
+      <fieldset id="modes">
+        <legend class="visually-hidden">Record</legend>
+        <div id="mode-choice">
+          <label><input type="radio" name="mode" value="me" checked>Me<span>Your microphone</span></label>
+          <label><input type="radio" name="mode" value="call" disabled>Call<span>Your microphone and an app</span></label>
+          <label><input type="radio" name="mode" value="listen" disabled>Listen<span>An app only</span></label>
+          <label><input type="radio" name="mode" value="file">File<span>A recording you already have</span></label>
+        </div>
+        <label id="source" hidden>App <select id="call-app"></select></label>
+        <div id="file-source" hidden>
+          <label id="file-pick"><input type="file" id="file" accept=".m4a,.mp3,.wav"><span id="file-name">Choose a file</span></label>
+          <label class="check"><input type="checkbox" id="speakers" disabled> Label speakers</label>
+        </div>
+        <label class="check"><input type="checkbox" id="clean"> Remove filler words</label>
+      </fieldset>
+      <div id="run">
+        <button id="toggle" title="Shortcut: Ctrl+Shift+S">Start</button>
+        <div id="activity" hidden><span id="timer">00:00</span><span class="rec" id="rec"></span><span id="activity-text"></span></div>
+      </div>
+      <p id="mode-hint"></p>
+      <p id="dock-hint" hidden>In a Safari tab, Safari mutes you in the call. Use Verbatim from the Dock instead.</p>
+    </section>
+    <section id="old" aria-labelledby="old-title">
+      <div class="list-head" hidden><h2 id="old-title" tabindex="-1">Earlier sessions</h2><span class="when" id="session-count"></span></div>
+      <p id="sessions-problem" role="status"></p>
+      <ul id="sessions"></ul>
+    </section>
   </div>
   <div id="panes" hidden>
     <section id="notes-pane" aria-labelledby="notes-title">
@@ -245,24 +303,9 @@
         <button class="plain" id="show-transcript">Show the transcript</button>
       </div>
     </section>
-    <section id="transcript-pane" aria-labelledby="transcript-title">
-      <div class="pane-head">
-        <h2 id="transcript-title">Transcript</h2>
-        <button class="small" id="label" hidden>Label speakers</button>
-        <button class="plain" id="hide-transcript" hidden>Close</button>
-      </div>
+    <section id="transcript-pane" aria-label="Transcript">
+      <div class="pane-head"><span></span><button class="plain" id="hide-transcript" hidden>Close</button></div>
       <div id="transcript"></div>
-      <div id="dock">
-        <canvas id="wave" aria-hidden="true" hidden></canvas>
-        <div id="player" hidden>
-          <button id="play" aria-label="Play">▶</button>
-          <div id="track" role="slider" tabindex="0" aria-label="Position in the recording" aria-valuemin="0"></div>
-          <span id="player-time">0:00 / 0:00</span>
-          <select id="speed" aria-label="Speed">
-            <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-          </select>
-        </div>
-      </div>
     </section>
     <section id="questions-pane" aria-labelledby="questions-title">
       <div class="pane-head">
@@ -271,7 +314,7 @@
       </div>
       <div id="ask-area">
         <div id="ask-row">
-          <textarea id="question" rows="1" aria-label="Your question" aria-describedby="ask-note" placeholder="Ask about this session" autocomplete="off"></textarea>
+          <textarea id="question" rows="1" aria-label="Your question" placeholder="Ask about this session" autocomplete="off"></textarea>
           <button class="small" id="ask">Ask</button>
         </div>
         <div id="ask-foot">
@@ -279,8 +322,8 @@
             <label id="reference-pick"><input type="file" id="reference" accept=".md,.txt"><span id="reference-name"></span></label>
             <button class="plain" id="reference-remove" aria-label="Remove the file" title="Remove the file" hidden>×</button>
           </span>
-          <span id="ask-note"></span>
         </div>
+        <details id="sent"><summary></summary><p id="ask-note"></p></details>
         <p id="cost"></p>
       </div>
       <div id="items" role="log" aria-labelledby="questions-title"></div>
@@ -320,56 +363,87 @@ function showTitle() {
   if (document.title !== title) document.title = title;
 }
 
+// ---- Strips ----
+// Each session is drawn as pixels on a line. You stand above it and everyone else hangs below, so a glance shows who held the
+// floor. A column is a moment, and its height is the length of the word said then. A gap is a silence.
+const PITCH = 6, CELL = 5;  // px
+
+function pixels(canvas) {
+  const width = canvas.clientWidth, height = canvas.clientHeight, pen = canvas.getContext("2d"), styles = getComputedStyle(canvas);
+  canvas.width = width * devicePixelRatio;  // also clears it
+  canvas.height = height * devicePixelRatio;
+  pen.scale(devicePixelRatio, devicePixelRatio);
+  const reach = Math.floor((height / PITCH - 1) / 2), columns = Math.floor(width / PITCH);
+  // Rows count up from the line, which is 0. Rows under it are negative
+  const put = (column, row, colour) => {
+    pen.fillStyle = styles.getPropertyValue(colour);
+    pen.fillRect(column * PITCH, (reach - row) * PITCH, CELL, CELL);
+  };
+  const rise = (column, share, number, up) => {
+    for (let row = 1; row <= Math.max(1, Math.round(share * reach)); row++) put(column, up ? row : -row, `--pixel-${number}`);
+  };
+  for (let column = 0; column < columns; column++) put(column, 0, "--line");
+  return {columns, rise};
+}
+
+// You are always colour 1. The others take 2 to 5 in the order they first speak, so a new name keeps its colour
+const others = turns => [...new Set(turns.map(({speaker}) => speaker))].filter(speaker => speaker && speaker !== "You");
+const isYou = (speaker, kind) => speaker === "You" || (!speaker && kind === "me");
+const voiceNumber = (speaker, list, kind) => isYou(speaker, kind) ? 1 : Math.max(0, list.indexOf(speaker)) % 4 + 2;
+
+// A saved transcript has no end times, so a turn ends at the next one, or sooner if it has too few words to last that long
+const SLOWEST = 1.5;  // words a second
+function endOf(turns, i) {
+  const {start, end, lengths} = turns[i];
+  return end > start ? end : Math.min(turns[i + 1]?.start ?? Infinity, start + Math.max(1, lengths.length / SLOWEST));
+}
+
+function drawStrip(canvas, turns, kind, length = 0) {
+  if (!canvas.clientWidth) return;  // it is hidden
+  const {columns, rise} = pixels(canvas), list = others(turns);
+  const last = length || Math.max(1, ...turns.map((_, i) => endOf(turns, i)));
+  turns.forEach(({speaker, start, lengths}, i) => {
+    const from = Math.floor(start / last * columns), to = Math.max(from + 1, Math.floor(endOf(turns, i) / last * columns));
+    for (let column = from; column < Math.min(to, columns); column++) {
+      const size = Number(lengths[Math.floor((column - from) / (to - from) * lengths.length)] ?? 1);
+      rise(column, 0.15 + 0.85 * size / 9, voiceNumber(speaker, list, kind), isYou(speaker, kind));
+    }
+  });
+}
+
 // ---- Loudness ----
-// Each voice is a few curves that flow along and swell with its loudness. It is flat in silence.
-// The plain meters replace the wave when the Mac is set to reduce motion.
-const voices = {
-  "call-level": {colour: "--quiet", speed: -2.6, level: 0, height: 0},
-  "mic-level": {colour: "--accent", speed: 3.2, level: 0, height: 0},
-};
-const CURVES = [
-  {waves: 2.5, size: 1, opacity: 1, width: 2.5},
-  {waves: 3.7, size: 0.65, opacity: 0.5, width: 1.5},
-  {waves: 1.6, size: -0.45, opacity: 0.3, width: 1.5},
-];
+// While a session records, the strip shows how loud each side is, newest at the right.
+// Plain meters replace it when the Mac is set to reduce motion.
+const levels = {"mic-level": 0, "call-level": 0};
+const TICK = 90;  // ms for each column
+let heard = [];
 
 function setLevel(id, level) {
-  voices[id].level = level;
+  levels[id] = level;
   $(id).style.transform = `scaleX(${Math.min(1, level * 3)})`;
 }
 
-function drawWave(seconds, elapsed) {
-  const canvas = $("wave"), pen = canvas.getContext("2d"), styles = getComputedStyle(canvas);
-  const width = canvas.clientWidth, middle = canvas.clientHeight / 2;
-  canvas.width = width * devicePixelRatio;  // also clears the last frame
-  canvas.height = canvas.clientHeight * devicePixelRatio;
-  pen.scale(devicePixelRatio, devicePixelRatio);
-  for (const [id, voice] of Object.entries(voices)) {
-    if ($(id).closest(".meter").hidden) continue;
-    const target = Math.min(1, 1.4 * Math.sqrt(Math.max(0, voice.level - 0.01)));
-    const settle = target > voice.height ? 0.06 : 0.25;  // rise fast, fall gently
-    voice.height += (target - voice.height) * (1 - Math.exp(-elapsed / settle));
-    pen.strokeStyle = styles.getPropertyValue(voice.colour);
-    for (const curve of CURVES) {
-      pen.globalAlpha = curve.opacity;
-      pen.lineWidth = curve.width;
-      pen.beginPath();
-      for (let x = 0; x <= width + 3; x += 3) {
-        const across = x / width, taper = Math.sin(Math.PI * Math.min(1, across)) ** 2;
-        const swing = Math.sin(2 * Math.PI * curve.waves * across - voice.speed * curve.waves * seconds);
-        pen.lineTo(x, middle + swing * taper * curve.size * voice.height * (middle - 3));
-      }
-      pen.stroke();
+function drawLevels() {
+  const {columns, rise} = pixels($("wave"));
+  heard = heard.slice(-columns);
+  heard.forEach((moment, i) => {
+    for (const [id, up] of [["mic-level", true], ["call-level", false]]) {
+      const share = Math.min(1, 1.4 * Math.sqrt(Math.max(0, moment[id] - 0.01)));
+      if (share) rise(columns - heard.length + i, share, up ? 1 : 2, up);
     }
-  }
+  });
 }
 
 function runWave() {
-  let last = performance.now();
+  heard = [];
+  let last = 0;
   const frame = now => {
     if (!session) return;
-    if ($("wave").clientWidth) drawWave(now / 1000, Math.max(0, now - last) / 1000);
-    last = now;
+    if (now - last >= TICK && $("wave").clientWidth) {
+      last = now;
+      heard.push({...levels});
+      drawLevels();
+    }
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -443,15 +517,9 @@ function setWords(view, paragraph) {
   while (current) { const next = current.nextSibling; current.remove(); current = next; }
 }
 
-// You and Speaker 1 share the accent colour, Them and Speaker 2 the next, and so on.
-// A call with its speakers labelled has You as well, so its numbered speakers start at the second colour.
-let youShown = false;
-function speakerColour(speaker) {
-  if (speaker === "You") return "var(--speaker-1)";
-  const number = speaker === "Them" ? 2 : Number(speaker.match(/\d+$/)?.[0] ?? 1);
-  // With You shown, the numbered speakers share the other four colours, so none of them takes the colour of You
-  return `var(--speaker-${youShown && speaker !== "Them" ? (number - 1) % 4 + 2 : (number - 1) % 5 + 1})`;
-}
+// Who speaks in the transcript on the page, apart from You, and how it was recorded: me, call, listen or file
+let voices = [], kind = "";
+const speakerColour = speaker => `var(--speaker-${voiceNumber(speaker, voices, kind)})`;
 
 function createView(paragraph) {
   const gap = make("p", "gap"), header = make("header", ""), text = make("p", "");
@@ -459,14 +527,11 @@ function createView(paragraph) {
   time.setAttribute("aria-label", `Play from ${formatTime(paragraph.start)}`);
   time.disabled = !player;
   time.onclick = () => playFrom(paragraph.start);
-  if (paragraph.speaker) {
-    const pill = make("span", "pill", paragraph.speaker);
-    pill.style.setProperty("--who", speakerColour(paragraph.speaker));
-    header.append(pill);
-  }
+  const pill = paragraph.speaker && make("span", "pill", paragraph.speaker);
+  if (pill) header.append(pill);
   header.append(time);
   const el = make("article", "paragraph", gap, header, text);
-  return {el, gap, text, paragraph, words: [], final: "", live: ""};
+  return {el, gap, pill, text, paragraph, words: [], final: "", live: ""};
 }
 
 // A pause of this many seconds or more is shown between paragraphs
@@ -477,7 +542,7 @@ function describePause(seconds) {
 }
 
 function showParagraphs(paragraphs) {
-  youShown = paragraphs.some(paragraph => paragraph.speaker === "You");
+  voices = others(paragraphs);
   const pane = $("transcript-pane"), atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 160;
   const next = new Map();
   let position = $("transcript").firstChild, before = null;
@@ -487,6 +552,7 @@ function showParagraphs(paragraphs) {
     const view = views.get(key) ?? createView(paragraph);
     next.set(key, view);
     view.paragraph = paragraph;
+    if (view.pill) view.pill.style.setProperty("--who", speakerColour(paragraph.speaker));
     setWords(view, paragraph);
     // A draft's paragraphs come from the saved file, which has no end times, so they show no pauses
     const pause = before && before.end > before.start ? paragraph.start - before.end : 0;
@@ -499,13 +565,14 @@ function showParagraphs(paragraphs) {
   for (const [key, view] of views) if (!next.has(key)) view.el.remove();
   views = next;
   if (atBottom) pane.scrollTop = pane.scrollHeight;
-  if (player) drawTrack();
+  drawTrack();
+  showVoices();
 }
 
 // ---- Questions ----
 // The question box asks the user's own question about a finished session. It sends the transcript, their notes and any files
 // to the connected model, and shows its answer as it is written. Each question adds an item to the panel, and items stay until the
-// next session. The panel is hidden while a session records.
+// next session. The panel is hidden while a session records. An earlier session brings its answers back from its model record.
 // live.py adds each answer to the session's model record, so the request names the session.
 // live.py stops the model after 5 minutes, so no reply by MODEL_WAIT means live.py itself is stuck.
 const MODEL_WAIT = 330000;
@@ -532,11 +599,14 @@ function showReference(chosen) {
 // Tidy up and the questions need a model. Null if there is none, and undefined until live.py has said.
 // Only a clear "none" hides them, so a slow reply never locks anyone out. A press then says what is wrong.
 let model;
+// Tidy up shows where Stop was, and sends the transcript to the model. So a second click on Stop must not press it
+let justStopped = false;
 
 function showModel() {
   document.body.classList.toggle("no-model", model === null);
-  $("tidy").disabled = $("modes").disabled;  // the mode switch is off while the page is busy
+  $("tidy").disabled = justStopped || $("modes").disabled;  // the mode switch is off while the page is busy
   $("tidy").title = model ? `Uses ${model.name}. Sends the transcript and your notes to ${model.place}.` : "";
+  $("sent").firstChild.textContent = model ? `Sent to ${model.place}` : "What is sent";
   $("ask-note").textContent =
     `Ask sends the transcript, your notes and any reference files to ${model ? `${model.name}, through ${model.place}` : "the model you connected"}. It can be wrong, so check an answer before you use it. Answers are saved in the transcripts folder.`;
   showReference(reference);
@@ -561,9 +631,8 @@ function keepPlace(change) {
 }
 
 // Adds an item at the top of the panel: the question, when it was asked, the answer and the files sent.
-// Returns a function that changes either of the last two
-function addItem(question) {
-  const when = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+// Returns a function that changes either of the last two. One from an earlier session has its saved time
+function addItem(question, when = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})) {
   const parts = {said: make("p", "said"), files: make("p", "files")};
   const item = make("article", "item", make("header", "", make("h3", "", "Your question"), make("span", "when", when)),
     make("p", "asked", question), ...Object.values(parts));
@@ -626,7 +695,7 @@ async function showCost() {
     const response = await fetch(`/cost?name=${notesName}`, {method: "POST", signal: AbortSignal.timeout(5000)});
     if (response.ok) cost = await response.json();
   } catch {}  // the line says so
-  if (request === costRequest) $("cost").textContent = cost === null ? "" : `Estimated cost of this session: ${cost}`;  // a later one has newer figures
+  if (request === costRequest) $("cost").textContent = cost === null ? "" : `${opened ? "Estimated cost since live.py started" : "Estimated cost of this session"}: ${cost}`;  // a later one has newer figures
 }
 
 function clearItems() {
@@ -641,7 +710,7 @@ function clearItems() {
 // Each change is saved at once. Saves run one at a time, so an older one can't replace a newer one.
 let notesName = null, savedNotes = "", saving = false, retry = null;
 const notesUnsaved = () => $("notes").value !== savedNotes;
-const warnUnsaved = () => { fold("notes-pane", false); $("notes-status").textContent = "Your latest notes are not saved. The page will keep trying. You can start a new session once they are saved."; };
+const warnUnsaved = () => { fold("notes-pane", false); $("notes-status").textContent = "Your latest notes are not saved. The page will keep trying. You can leave this session once they are saved."; };
 
 async function saveNotes() {
   if (saving) return;
@@ -665,9 +734,10 @@ async function saveNotes() {
 
 function openNotes(name) {
   notesName = name;
-  canLabel = false;
-  $("empty").hidden = true;
-  $("panes").hidden = false;
+  canLabel = opened = false;
+  draft = null;
+  $("session-title").textContent = "";
+  $("session-when").textContent = describeSession(kind, name);
   showNotes(false);
   $("notes").value = savedNotes = $("question").value = "";
   $("notes").readOnly = false;
@@ -697,14 +767,13 @@ function showNotes(canTidy) {
   $("notes-pane").hidden = false;
   $("draft-pane").hidden = $("copy").hidden = $("back").hidden = true;
   $("tidy").hidden = $("copy-transcript").hidden = !canTidy;
+  $("show-draft").hidden = !(canTidy && draft);
   $("label").hidden = !(canTidy && canLabel);
-  $("toggle").classList.toggle("second", canTidy);
   showTranscript(true);
   $("hide-transcript").hidden = true;
 }
 
 function showTranscript(visible, line = null, button = null) {
-  if (!visible && player) pause();  // the player is in the transcript pane
   $("transcript-pane").hidden = !visible;
   $("hide-transcript").hidden = !visible || $("draft-pane").hidden;  // only a draft takes the transcript's place
   $("show-transcript").hidden = visible;
@@ -741,10 +810,24 @@ function showDraft() {
   $("summary").textContent = draft.summary;
   $("topics").replaceChildren(...draft.topics.flatMap(({title, points}) =>
     [make("h2", "", title), make("ul", "", ...points.map(pointElement))]));
-  $("notes-pane").hidden = $("tidy").hidden = $("copy-transcript").hidden = $("label").hidden = true;
+  $("notes-pane").hidden = $("tidy").hidden = $("copy-transcript").hidden = $("label").hidden = $("show-draft").hidden = true;
   $("draft-pane").hidden = $("copy").hidden = $("back").hidden = false;
   $("draft-pane").scrollTop = 0;
   showTranscript(false);
+}
+
+// The draft is read again, because its points link to paragraphs, and naming or labelling speakers may have changed those
+async function showSavedDraft() {
+  const name = notesName;
+  try {
+    const saved = await readSession(name);
+    if (name !== notesName || $("panes").hidden) return;
+    if (!saved.draft) return setStatus(`Could not read the draft. It is in ${draft.saved}`);
+    draft = saved.draft;
+    showDraft();
+  } catch {
+    setStatus("Could not show the draft, because live.py did not reply. Check it is running in the terminal, then press Show draft again.");
+  }
 }
 
 async function tidyUp() {
@@ -842,15 +925,24 @@ function openPlayer(name, mode) {
     };
   }
   for (const button of document.querySelectorAll("button.at")) button.disabled = false;
-  $("player").hidden = false;
+  showPlayer();
   drawTrack();
+}
+
+// Without audio the strip still shows who spoke when, but there is nothing to play
+function showPlayer() {
+  for (const id of ["play", "player-time", "speed"]) $(id).hidden = !player;
+  $("track").lastChild.hidden = !player;
+  $("track").tabIndex = player ? 0 : -1;
+  $("track").setAttribute("role", player ? "slider" : "img");
+  $("track").setAttribute("aria-label", player ? "Position in the recording" : "Who spoke when");
 }
 
 function closePlayer() {
   if (!player) return;
   for (const audio of player.audios) { audio.pause(); audio.removeAttribute("src"); audio.load(); }
   player = null;
-  $("player").hidden = true;
+  showPlayer();
   for (const button of document.querySelectorAll("button.at")) button.disabled = true;
   for (const {el} of views.values()) el.classList.remove("playing");
 }
@@ -888,25 +980,20 @@ function playFrom(seconds) {
   play();
 }
 
+const wordLengths = text => text.split(/\s+/).filter(Boolean).map(word => Math.min(9, word.length)).join("");
+
 function drawTrack() {
-  const length = player.length || Math.max(1, ...[...views.values()].map(({paragraph}) => paragraph.end));
-  const list = [...views.values()].map(({paragraph}) => paragraph);
-  $("track").replaceChildren(...list.map(({speaker, start, end}, i) => {
-    const block = document.createElement("b");
-    const stop = end > start ? end : list[i + 1]?.start ?? length;  // a draft has no end times
-    block.style.left = `${start / length * 100}%`;
-    block.style.width = `${Math.max(0, stop - start) / length * 100}%`;
-    block.style.setProperty("--who", speaker ? speakerColour(speaker) : "var(--accent)");
-    return block;
-  }), document.createElement("i"));
-  $("track").setAttribute("aria-valuemax", Math.round(length));
+  if (session) return;  // the strip shows once the session has ended
+  const turns = [...views.values()].map(({paragraph}) => ({...paragraph, lengths: wordLengths(paragraph.final)}));
+  drawStrip($("track").firstChild, turns, kind, player?.length);
+  $("track").setAttribute("aria-valuemax", Math.round(player?.length || 0));
   showPosition();
 }
 
 function showPosition() {
   if (!player) return;
   const at = position(), length = player.length || 1;
-  $("track").lastChild.style.left = `calc(${Math.min(1, at / length) * 100}% - 1px)`;
+  $("track").lastChild.style.left = `calc(${Math.min(1, at / length) * 100}% - 1.5px)`;
   $("track").setAttribute("aria-valuenow", Math.round(at));
   $("track").setAttribute("aria-valuetext", formatTime(at));
   $("player-time").textContent = `${formatTime(at)} / ${formatTime(player.length)}`;
@@ -916,6 +1003,189 @@ function showPosition() {
     const now = view === current && at > 0;
     if (now && !view.el.classList.contains("playing") && player.playing) view.el.scrollIntoView({block: "nearest"});
     view.el.classList.toggle("playing", now);
+  }
+}
+
+// ---- Earlier sessions ----
+// The start page lists them. live.py reads them from the transcripts folder each time, so a file the user edits shows as it is.
+let listed = [], opened = false;  // whether the session on the page is an earlier one
+
+const describeWhen = name => {
+  const [year, month, day, time] = name.split("-"), date = new Date(year, month - 1, day, time.slice(0, 2), time.slice(2, 4));
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleString("en-GB", {day: "numeric", month: "short", ...(thisYear ? {} : {year: "numeric"}), hour: "2-digit", minute: "2-digit"});
+};
+const KINDS = {me: "Me", call: "Call", listen: "Listen", file: "File"};
+const describeSession = (kind, name) => [KINDS[kind], describeWhen(name)].filter(Boolean).join(", ");
+
+// One of three views: the start page, a session that records, or one that has ended. Start and Stop are one button, so it moves
+function showView(view) {
+  $("start").hidden = view !== "start";
+  $("band").hidden = view !== "live";
+  $("head").hidden = view !== "after";
+  $("panes").hidden = view === "start";
+  $("questions-pane").hidden = view === "live";  // questions are for after the session
+  if (view === "live") {
+    $("band").prepend($("activity"));
+    $("band").append($("toggle"));
+  } else $("run").append($("toggle"), $("activity"));
+  if (view === "after") redraw();
+}
+
+// Says whether it left the session. Notes that are not saved keep the page where it is
+function toSessions() {
+  if (!$("start").hidden) return true;
+  if (notesUnsaved()) {
+    if (!$("draft-pane").hidden) showNotes(true);
+    warnUnsaved();
+    return false;
+  }
+  if (player) pause();
+  setStatus("");
+  showView("start");
+  $("old-title").focus();
+  showMode();
+  loadSessions();
+  return true;
+}
+
+async function loadSessions() {
+  let found;
+  try {
+    const response = await fetch("/sessions", {method: "POST", signal: AbortSignal.timeout(10000)});
+    if (!response.ok) throw new Error(response.statusText);
+    found = await response.json();
+  } catch {
+    $("sessions-problem").textContent = "Could not list earlier sessions, because live.py did not reply. Check it is running in the terminal, then come back to this page.";
+    return;
+  }
+  $("sessions-problem").textContent = "";
+  if (JSON.stringify(found) !== JSON.stringify(listed)) {  // so a list that is the same keeps its place
+    listed = found;
+    $("sessions").replaceChildren(...listed.map(({name, kind, title}) => {
+      const button = make("button", "", make("b", "", title), make("span", "when", describeSession(kind, name)), make("canvas", ""));
+      button.onclick = () => openSession(name);
+      return make("li", "", button);
+    }));
+    $("session-count").textContent = `${listed.length} saved on this Mac`;
+    $("old-title").parentElement.hidden = !listed.length;
+  }
+  drawSessions();
+}
+
+function drawSessions() {
+  document.querySelectorAll("#sessions canvas").forEach((canvas, i) =>
+    drawStrip(canvas, listed[i].turns.map(([speaker, start, lengths]) => ({speaker, start, lengths})), listed[i].kind));
+}
+
+async function readSession(name) {
+  const response = await fetch(`/session?name=${name}`, {method: "POST", signal: AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+// The title of a session that has just ended comes from its files, as it does in the list
+async function showTitleOf(name) {
+  if (!name) return;
+  try {
+    const {title} = await readSession(name);
+    if (name === notesName) $("session-title").textContent = title;
+  } catch {}  // the date still says which session it is
+}
+
+async function openSession(name) {
+  setBusy(true);
+  try {
+    const saved = await readSession(name);
+    closePlayer();
+    clearItems();
+    kind = saved.kind;
+    showView("after");
+    openNotes(name);
+    opened = true;
+    draft = saved.draft;
+    $("notes").value = savedNotes = saved.notes;
+    $("session-title").textContent = saved.title;
+    $("session-title").focus();
+    showParagraphs(saved.paragraphs);
+    $("transcript-pane").scrollTop = 0;
+    canLabel = kind === "call" || kind === "listen";
+    showNotes(true);
+    for (const {when, asked, said, files} of [...saved.answers].reverse()) addItem(asked, when)({said, files});
+    if (TRACKS[kind]) openPlayer(name, kind);
+    setStatus("");
+  } catch (error) {
+    // A reply from live.py says what to do. Anything else means it did not reply
+    const replied = error.message.startsWith("transcripts/");
+    setStatus(replied ? error.message : "Could not open the session, because live.py did not reply. Check it is running in the terminal, then try again.");
+  }
+  setBusy(false);
+}
+
+// ---- Names ----
+// The voices of a session, with the share of the words each one said. Pressing one gives it a name, on every line of the transcript.
+let namesWaiting = false;  // whether the voices changed while a name was typed
+
+function showVoices() {
+  namesWaiting = Boolean($("voices").querySelector("input"));
+  if (namesWaiting) return;  // drawing them again would take the box away
+  const turns = [...views.values()].map(({paragraph}) => paragraph), counts = new Map();
+  for (const {speaker, final} of turns) if (speaker) counts.set(speaker, (counts.get(speaker) ?? 0) + wordLengths(final).length);
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0) || 1;
+  const names = [...counts.keys()].sort((a, b) => (b === "You") - (a === "You"));  // You come first, then the order they speak
+  $("voices").replaceChildren(...names.map(name => {
+    const cell = make("span", "cell"), button = make("button", "voice", cell, name, make("span", "when", `${Math.round(counts.get(name) / total * 100)}%`));
+    cell.style.setProperty("--who", `var(--pixel-${voiceNumber(name, voices, kind)})`);
+    button.dataset.name = name;
+    button.disabled = name === "You";
+    if (name !== "You") button.title = "Name this speaker";
+    button.onclick = () => askName(name, button);
+    return button;
+  }));
+}
+
+function askName(old, button) {
+  const box = make("input", "");
+  box.value = /^(Them|Speaker \d+)$/.test(old) ? "" : old;
+  box.placeholder = `Name ${old}`;
+  box.maxLength = 40;  // as live.py allows
+  box.setAttribute("aria-label", `Name ${old}`);
+  // Only Enter saves, so a half-typed name is never put on every line
+  let open = true;
+  const close = () => {
+    if (!open) return;  // taking the box away also makes it lose focus
+    open = false;
+    box.replaceWith(button);
+    if (namesWaiting) showVoices();
+  };
+  box.onkeydown = event => {
+    if (event.key === "Escape") { close(); button.focus(); }
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();  // or the button, which gets the focus back, would be pressed too
+    const name = box.value.trim();
+    close();
+    button.focus();
+    if (name && name !== old) nameSpeaker(old, name);
+  };
+  box.onblur = close;
+  button.replaceWith(box);
+  box.focus();
+}
+
+async function nameSpeaker(old, name) {
+  const named = notesName;
+  try {
+    const response = await fetch(`/rename?name=${named}`,
+      {method: "POST", body: JSON.stringify({old, new: name}), signal: AbortSignal.timeout(5000)});
+    const reply = response.ok ? await response.json() : await response.text();
+    if (named !== notesName) return;  // another session has been opened
+    if (!response.ok) return setStatus(reply);
+    const focused = document.activeElement === document.body || document.activeElement.classList.contains("voice");
+    showParagraphs(reply);
+    if (focused) [...$("voices").children].find(voice => voice.dataset.name === name)?.focus();
+    setStatus("");
+  } catch {
+    setStatus("Could not save the name, because live.py did not reply. Check it is running in the terminal, then try again.");
   }
 }
 
@@ -943,14 +1213,9 @@ async function loadSpeakers() {
 }
 
 async function transcribeFile() {
-  if (notesUnsaved()) {  // a new transcript would clear them
-    if (!$("draft-pane").hidden) showNotes(true);
-    return warnUnsaved();
-  }
   const chosen = $("file").files[0];
   if (!chosen) return setStatus("Choose a file to transcribe.");
   const speakers = $("speakers").checked, started = Date.now();
-  if (player) pause();  // the last session stays playable if this one fails
   setBusy(true, "Transcribing a file");
   $("toggle").textContent = "Transcribing";
   $("activity").hidden = false;
@@ -966,11 +1231,14 @@ async function transcribeFile() {
       const result = await response.json();
       closePlayer();
       clearItems();
+      kind = "file";
+      showView("after");
       openNotes(result.name);
       showParagraphs(result.paragraphs);
       $("transcript-pane").scrollTop = 0;
       showNotes(Boolean(result.saved));
       openPlayer(result.name, "file");
+      showTitleOf(result.name);
       if (result.saved) setStatus(`Saved to ${result.saved}`, "transcript");
       else setStatus("No speech heard. The file is in the transcripts folder.");
     } else setStatus(await response.text());
@@ -1029,7 +1297,8 @@ const MUTED = inSafariTab
 
 // Starting and tidying each hold every control, so they can't overlap. The tab title names the job, if one is given
 function setBusy(busy, doing = "") {
-  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = busy;
+  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = $("to-sessions").disabled = $("show-draft").disabled = busy;
+  $("voices").inert = $("sessions").inert = busy;
   job = doing;
   showTitle();
   showModel();
@@ -1037,12 +1306,7 @@ function setBusy(busy, doing = "") {
 }
 
 async function start() {
-  if (notesUnsaved()) {  // a new session would clear them
-    if (!$("draft-pane").hidden) showNotes(true);
-    return warnUnsaved();
-  }
   const mode = chosenMode(), app = mode === "me" ? "" : $("call-app").value;
-  if (player) pause();  // the last session stays playable if this one fails to start
   if (mode !== "me" && !app) return setStatus("Pick an app to record.");
   const appName = mode === "me" ? "" : $("call-app").selectedOptions[0].text;
   // Listen never opens the microphone, so macOS never asks for it
@@ -1094,17 +1358,16 @@ async function start() {
     session.opened = true;
     closePlayer();
     clearItems();
-    $("questions-pane").hidden = true;  // questions are for after the session
+    kind = mode;
+    showView("live");
     showParagraphs([]);
     $("mic-meter").hidden = mode === "listen";
     $("call-meter").hidden = mode === "me";
     $("call-name").textContent = appName;
     $("activity").hidden = $("rec").hidden = false;
-    $("modes").hidden = true;  // nothing in it can change while a session records
     showMode();
     $("timer").textContent = "00:00";
     $("activity-text").textContent = {me: "Your microphone", call: `You and ${appName}`, listen: appName}[mode];
-    $("wave").hidden = false;
     runWave();
     $("toggle").textContent = "Stop";
     $("toggle").classList.add("running");
@@ -1126,6 +1389,7 @@ async function start() {
       canLabel = mode !== "me";  // only the app's sound can hold several voices
       showNotes(Boolean(message.saved));
       openPlayer(notesName, mode);
+      showTitleOf(message.saved ? notesName : "");
       if (message.saved) setStatus(`Saved to ${message.saved}`, "transcript");
       else setStatus("No speech heard. The audio is in the transcripts folder.");
     }
@@ -1151,19 +1415,21 @@ function stop() {
 
 function finish() {
   stopMicrophone();
+  const recorded = session.opened;
   const pane = $("transcript-pane"), atBottom = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 160;
   if (!session.opened) setStatus("Could not reach live.py. Check it is running in the terminal, then press Start again.");
   else if (!session.done) setStatus("The connection to live.py was lost. Text shown in solid ink is saved in the transcripts folder.");
   session = null;
+  justStopped = recorded;
+  setTimeout(() => { justStopped = false; showModel(); }, 1000);
   setLevel("call-level", 0);
-  $("wave").hidden = $("activity").hidden = $("mic-meter").hidden = $("call-meter").hidden = true;
-  $("modes").hidden = false;
-  $("questions-pane").hidden = false;
+  $("activity").hidden = true;
   $("toggle").textContent = "Start";
   $("toggle").classList.remove("running");
   setBusy(false);
   showMode();
-  if (atBottom) pane.scrollTop = pane.scrollHeight;  // the panel narrows the transcript, so its text wraps onto more lines
+  if (recorded) showView("after");
+  if (atBottom) pane.scrollTop = pane.scrollHeight;  // the controls and the panel that come back leave the transcript less room
 }
 
 // ---- Mode ----
@@ -1171,27 +1437,21 @@ function finish() {
 // The choices are kept for the next visit. Call and Listen need the CallAudio helper, so they start disabled.
 const modeInput = mode => [...document.querySelectorAll("input[name=mode]")].find(input => input.value === mode);
 const chosenMode = () => document.querySelector("input[name=mode]:checked").value;
-const EMPTY = {
-  me: ["Press Start and talk",
-       "Your words appear here as you speak. The text and audio are saved on this Mac, in the transcripts folder."],
-  call: ["Press Start when the call begins",
-         "Your words and the app's appear here, labelled You and Them. Wear headphones, so the app's sound is not heard twice."],
-  listen: ["Press Start, then play the sound",
-           "The app's words appear here. You still hear it as normal. The microphone is not used."],
-  file: ["Choose a recording, then press Transcribe",
-         "M4A, MP3 and WAV files work. You can also drop one on this page. Times are always added."],
+const HINTS = {
+  me: "The text and audio are saved on this Mac, in the transcripts folder.",
+  call: "Wear headphones, so the app's sound is not heard twice.",
+  listen: "You still hear the app as normal. The microphone is not used.",
+  file: "M4A, MP3 and WAV files work. You can also drop one on this page. Times are always added.",
 };
 
 function showMode() {
   const mode = chosenMode();
   $("source").hidden = mode === "me" || mode === "file";
   $("file-source").hidden = mode !== "file";
-  $("dock-hint").hidden = !(inSafariTab && !$("empty").hidden && mode === "call" && $("call-app").value === "com.apple.Safari");
+  $("dock-hint").hidden = !(inSafariTab && mode === "call" && $("call-app").value === "com.apple.Safari");
   if (!session) $("toggle").textContent = mode === "file" ? "Transcribe" : "Start";
-  const [title, text] = EMPTY[mode];
-  $("empty-title").textContent = title;
   const labels = mode === "file" && speakersReady !== false;
-  $("empty-text").textContent = labels ? `${text} Label speakers names each voice, and takes about twice as long.` : text;
+  $("mode-hint").textContent = labels ? `${HINTS.file} Label speakers names each voice, and takes about twice as long.` : HINTS[mode];
 }
 
 async function loadApps() {
@@ -1252,25 +1512,26 @@ $("question").onkeydown = event => {
 $("play").onclick = () => (player.playing ? pause() : play());
 $("speed").onchange = () => { for (const audio of player?.audios ?? []) audio.playbackRate = Number($("speed").value); };
 $("track").onclick = event => {
+  if (!player) return;
   const box = $("track").getBoundingClientRect();
   playFrom((event.clientX - box.left) / box.width * player.length);
 };
 $("track").onkeydown = event => {
   const step = {ArrowLeft: -5, ArrowRight: 5}[event.key];
-  if (step) { event.preventDefault(); playFrom(Math.max(0, position() + step)); }
+  if (step && player) { event.preventDefault(); playFrom(Math.max(0, position() + step)); }
 };
 // Drop a file anywhere on the page to transcribe it, unless something is already running
 addEventListener("dragover", event => {
   if (!event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
-  document.body.classList.toggle("dropping", !$("modes").disabled);
+  document.body.classList.toggle("dropping", !session && !$("modes").disabled);
 });
 addEventListener("dragleave", event => { if (!event.relatedTarget) document.body.classList.remove("dropping"); });
 addEventListener("drop", event => {
   if (!event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
   document.body.classList.remove("dropping");
-  if ($("modes").disabled) return;
+  if ($("modes").disabled || !toSessions()) return;
   $("file").files = event.dataTransfer.files;
   modeInput("file").checked = true;
   localStorage.setItem("mode", "file");
@@ -1284,16 +1545,23 @@ $("fold-questions").onclick = () => fold("questions-pane");
 $("copy").onclick = copyDraft;
 $("label").onclick = labelSpeakers;
 $("back").onclick = () => showNotes(true);
+$("show-draft").onclick = showSavedDraft;
+$("to-sessions").onclick = toSessions;
 $("show-transcript").onclick = () => showTranscript(true);
 $("hide-transcript").onclick = () => showTranscript(false);
 // Leaving the page ends a session, so ask first
 addEventListener("beforeunload", event => { if (session || notesUnsaved()) event.preventDefault(); });
-addEventListener("focus", () => { loadApps(); loadSpeakers(); loadModel(); });
+addEventListener("focus", () => { loadApps(); loadSpeakers(); loadModel(); if (!$("start").hidden) loadSessions(); });
+const redraw = () => { drawTrack(); drawSessions(); };
+addEventListener("resize", redraw);
+matchMedia("(prefers-color-scheme: dark)").onchange = redraw;
 showModel();
 showMode();
+showPlayer();
 loadApps();
 loadSpeakers();
 loadModel();
+loadSessions();
 </script>
 </body>
 </html>

@@ -163,8 +163,32 @@ def regain_focus(page):
         page.evaluate("window.dispatchEvent(new Event('focus'))")
 
 
+def leave_session(page):
+    """Go back to the start page, if a session is on the page."""
+    if page.locator("#to-sessions").is_visible():
+        page.click("#to-sessions")
+        expect(page.locator("#start")).to_be_visible()
+
+
+def pick_mode(page, mode):
+    """Pick Me, Call, Listen or File on the start page."""
+    leave_session(page)
+    page.click(f"#mode-choice label:has(input[value={mode}])")
+
+
+def strip_colours(page, canvas="#track canvas"):
+    """Return the voices drawn on a strip, by their colour numbers, with 1 for You."""
+    return page.locator(canvas).evaluate("""canvas => {
+      const styles = getComputedStyle(canvas), {data} = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      const seen = new Set();
+      for (let i = 0; i < data.length; i += 4) if (data[i + 3] === 255) seen.add((data[i] << 16 | data[i + 1] << 8 | data[i + 2]).toString(16).padStart(6, "0"));
+      return [1, 2, 3, 4, 5].filter(n => seen.has(styles.getPropertyValue(`--pixel-${n}`).trim().slice(1)));
+    }""")
+
+
 def start_session(page):
     """Press Start, and wait until the session is recording."""
+    leave_session(page)
     page.click("#toggle")
     expect(page.locator("#toggle")).to_have_text("Stop")
     expect(page.locator("#notes")).to_be_focused()
@@ -191,7 +215,7 @@ def pretend_to_be(page, user_agent, standalone=False):
 
 def choose_file(page):
     """Pick File, and choose a recording that fake_transcribe_file can read."""
-    page.click("#mode-choice label:has(input[value=file])")
+    pick_mode(page, "file")
     recording = {"name": "standup.m4a", "mimeType": "audio/mp4", "buffer": b"0 1 Hello there.\n1 2 We should start."}
     page.set_input_files("#file", recording)
 
@@ -199,21 +223,21 @@ def choose_file(page):
 def test_a_file_offers_speaker_labels_only_when_the_model_is_there(page, server):
     server.speakers_ready = False
     open_page(page, server)
-    page.click("#mode-choice label:has(input[value=file])")
+    pick_mode(page, "file")
     expect(page.locator("label:has(#speakers)")).to_be_hidden()
-    expect(page.locator("#empty-text")).to_have_text(re.compile("Times are always added\\.$"))
+    expect(page.locator("#mode-hint")).to_have_text(re.compile("Times are always added\\.$"))
     server.speakers_ready = True
     regain_focus(page)
     expect(page.locator("label:has(#speakers)")).to_be_visible()
     expect(page.locator("#speakers")).to_be_enabled()
-    expect(page.locator("#empty-text")).to_have_text(re.compile("takes about twice as long\\.$"))
+    expect(page.locator("#mode-hint")).to_have_text(re.compile("takes about twice as long\\.$"))
 
 
 def test_a_page_with_nothing_set_up_shows_only_what_works(page, server, monkeypatch):
     server.speakers_ready = False
     monkeypatch.setattr(tidy, "has_credentials", lambda: False)
     open_page(page, server)
-    expect(page.locator("#mode-choice label:visible")).to_have_text(["Me", "File"])
+    expect(page.locator("#mode-choice label:visible")).to_have_text([re.compile("^Me"), re.compile("^File")])
     assert "SETUP.md" not in page.locator("body").inner_text()
     finish_session(page)
     for control in ("#tidy", "#questions-pane", "#label", "#dock-hint"):
@@ -223,13 +247,14 @@ def test_a_page_with_nothing_set_up_shows_only_what_works(page, server, monkeypa
     assert [word for word in ("SETUP.md", "connect", "build.sh") if word in shown] == []
     server.build_helper(CALLS)
     regain_focus(page)
-    expect(page.locator("#mode-choice label:visible")).to_have_text(["Me", "Call", "Listen", "File"])
+    leave_session(page)
+    expect(page.locator("#mode-choice label:visible")).to_have_text([re.compile(f"^{mode}") for mode in ("Me", "Call", "Listen", "File")])
 
 
 def test_a_failed_apps_request_leaves_the_choices_as_they_are(page, server):
     server.build_helper([{"id": "com.example.calls", "name": "Calls"}, {"id": "com.example.radio", "name": "Radio"}])
     open_page(page, server)
-    page.click("#mode-choice label:has(input[value=call])")
+    pick_mode(page, "call")
     page.select_option("#call-app", "com.example.radio")
     page.route("**/apps", lambda route: route.abort())
     with page.expect_event("requestfailed", lambda request: request.url.endswith("/apps")):
@@ -266,7 +291,7 @@ def test_start_says_what_to_do_when_live_py_has_stopped(page, server):
     )
     expect(page.locator("#toggle")).to_have_text("Start")
     expect(page.locator("#toggle")).to_be_enabled()
-    expect(page.locator("#empty")).to_be_visible()
+    expect(page.locator("#start")).to_be_visible()
 
 
 def test_leaving_the_page_during_a_session_asks_first(page, server):
@@ -290,9 +315,9 @@ def test_leaving_an_empty_page_asks_nothing(page, server):
 
 def test_a_me_session_runs_from_start_to_stop(page, server):
     open_page(page, server)
-    expect(page.locator("#empty-title")).to_have_text("Press Start and talk")
     start_session(page)
-    expect(page.locator("#modes")).to_be_hidden()
+    expect(page.locator("#start")).to_be_hidden()
+    expect(page.locator("#band #toggle")).to_be_visible()
     expect(page.locator("#activity-text")).to_have_text("Your microphone")
     page.keyboard.type("Ask about the ladder")
     expect(page.locator("#transcript .word:not(.live)")).to_have_text(SPOKEN.split())
@@ -304,22 +329,26 @@ def test_a_me_session_runs_from_start_to_stop(page, server):
     expect(page.locator("#reveal")).to_be_visible()
     expect(page.locator("#toggle")).to_have_text("Start")
     expect(page.locator("#toggle")).to_be_enabled()
-    expect(page.locator("#modes")).to_be_visible()
+    expect(page.locator("#start")).to_be_hidden()
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    expect(page.locator("#session-when")).to_have_text(re.compile("^Me, "))
+    assert strip_colours(page) == [1]
     expect(page.locator("#tidy")).to_be_visible()
-    expect(page.locator("#player")).to_be_visible()
+    expect(page.locator("#play")).to_be_visible()
     expect(page.locator("#notes")).to_have_value("Ask about the ladder")
 
 
-def test_the_empty_page_shows_the_name_until_a_session_starts(page, server):
+def test_the_start_page_says_what_each_choice_records(page, server):
     open_page(page, server)
-    expect(page.locator("#empty > :first-child")).to_have_text("Verbatim")
-    expect(page.locator("#wordmark")).to_be_visible()
-    page.click("#mode-choice label:has(input[value=file])")
-    expect(page.locator("#empty-title")).to_have_text("Choose a recording, then press Transcribe")
-    expect(page.locator("#wordmark")).to_be_visible()
-    page.click("#mode-choice label:has(input[value=me])")
+    expect(page.locator("h1").first).to_have_text("Verbatim")
+    expect(page.locator("#mode-hint")).to_have_text("The text and audio are saved on this Mac, in the transcripts folder.")
+    pick_mode(page, "file")
+    expect(page.locator("#mode-hint")).to_have_text(re.compile("^M4A, MP3 and WAV files work"))
+    expect(page.locator("#toggle")).to_have_text("Transcribe")
+    expect(page.locator(".list-head")).to_be_hidden()  # there are no sessions yet
+    pick_mode(page, "me")
     start_session(page)
-    expect(page.locator("#wordmark")).to_be_hidden()
+    expect(page.locator("#start")).to_be_hidden()
 
 
 def test_the_tab_title_counts_up_while_a_session_records(page, server):
@@ -338,7 +367,7 @@ def test_the_tab_title_counts_up_while_a_session_records(page, server):
 def test_the_tab_title_counts_up_when_the_browser_slows_timers(page, server, mode):
     server.build_helper([{"id": "com.example.radio", "name": "Radio"}])
     open_page(page, server)
-    page.click(f"#mode-choice label:has(input[value={mode}])")
+    pick_mode(page, mode)
     if mode == "listen":
         page.select_option("#call-app", "com.example.radio")
     start_session(page)
@@ -564,8 +593,7 @@ def test_a_question_can_be_asked_after_a_session_until_the_next_one_starts(page,
     [record] = server.folder.glob("*-model.md")
     assert re.search(r"^## Ask, .+\n\nQuestion: Who spoke\?\n", record.read_text(), re.MULTILINE)
     page.fill("#question", "A question about the old session")
-    if mode != "file":
-        choose_file(page)
+    choose_file(page)
     page.click("#toggle")
     expect(page.locator("#items > article")).to_have_count(0)
     expect(page.locator("#question")).to_have_value("")
@@ -576,7 +604,7 @@ def test_nothing_on_the_page_uses_a_model_while_a_session_records(page, server, 
     finish_session_with_an_app(page, server, "call")
     expect(page.locator("#questions-pane")).to_be_visible()
     expect(page.locator("#tidy")).to_be_visible()
-    page.click(f"#mode-choice label:has(input[value={mode}])")
+    pick_mode(page, mode)
     start_session(page)
     expect(page.locator("#transcript .word:not(.live)")).not_to_have_count(0)
     for control in ("#questions-pane", "#question", "#ask", "#reference-pick", "#tidy"):
@@ -927,15 +955,15 @@ def test_the_notes_the_transcript_and_the_panel_fit_a_small_window(page, server)
     assert page.evaluate("['notes-pane', 'transcript-pane', 'questions-pane', 'items'].filter(id => $(id).scrollWidth > $(id).clientWidth)") == []
     assert page.evaluate("document.documentElement.scrollHeight") == 700
     assert page.locator("#notes").bounding_box()["height"] > 300
-    assert page.locator("#items").bounding_box()["height"] > 250
-    # A paragraph that is played scrolls into view clear of the bar and the top of the pane, from above and from below
+    assert page.locator("#items").bounding_box()["height"] > 230
+    # A paragraph that is played scrolls into view whole, from above and from below
     clear = """from => {
       const pane = $("transcript-pane"), view = [...views.values()][20];
       pane.scrollTop = from === "above" ? 0 : pane.scrollHeight;
       playFrom(view.paragraph.start + 1);
       view.el.scrollIntoView({block: "nearest"});
       const box = view.el.getBoundingClientRect();
-      return box.top >= pane.getBoundingClientRect().top && box.bottom <= $("dock").getBoundingClientRect().top;
+      return box.top >= pane.getBoundingClientRect().top && box.bottom <= pane.getBoundingClientRect().bottom;
     }"""
     assert page.evaluate(clear, "above") is True
     assert page.evaluate(clear, "below") is True
@@ -997,7 +1025,7 @@ def finish_session_with_an_app(page, server, mode):
     """Run a Call or Listen session to its end, and return its name."""
     server.build_helper([{"id": "com.example.calls", "name": "Calls"}])
     open_page(page, server)
-    page.click(f"#mode-choice label:has(input[value={mode}])")
+    pick_mode(page, mode)
     page.select_option("#call-app", "com.example.calls")
     start_session(page)
     expect(page.locator("#label")).to_be_hidden()
@@ -1014,16 +1042,28 @@ def choose_app(page, server, mode, apps=CALLS):
     """Open the page with Call or Listen picked, and the first of these apps."""
     server.build_helper(apps)
     open_page(page, server)
-    page.click(f"#mode-choice label:has(input[value={mode}])")
+    pick_mode(page, mode)
     page.select_option("#call-app", apps[0]["id"])
 
 
-def test_the_top_bar_stays_on_one_row(page, server):
+def test_the_bars_stay_on_one_row_with_a_long_app_name_and_a_long_title(page, server):
     choose_app(page, server, "call", [{"id": "com.example.long", "name": "Microsoft Teams (work or school)"}])
     middles = """ids => ids.map(id => { const box = $(id).getBoundingClientRect(); return Math.round(box.top + box.height / 2); })"""
-    assert len(set(page.evaluate(middles, ["mode-choice", "call-app", "toggle"]))) == 1
     start_session(page)
-    assert len(set(page.evaluate(middles, ["activity", "toggle"]))) == 1
+    page.keyboard.type("Context: " + "a very long title " * 20)
+    assert len(set(page.evaluate(middles, ["activity", "levels", "toggle"]))) == 1
+    expect(page.locator("#transcript .word:not(.live)")).to_have_count(8)
+    page.click("#toggle")
+    expect(page.locator("#session-title")).to_have_text(re.compile("^A very long title"))
+    row = ["to-sessions", "session-title", "session-when", "copy-transcript", "tidy"]
+    assert len(set(page.evaluate(middles, row))) == 1
+    page.click("#tidy")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    assert len(set(page.evaluate(middles, ["to-sessions", "session-title", "copy", "back"]))) == 1
+    page.click("#back")
+    expect(page.locator("#show-draft")).to_be_visible()
+    assert len(set(page.evaluate(middles, [*row, "show-draft"]))) == 1
+    assert page.evaluate("document.documentElement.scrollWidth") == 1280
 
 
 def pill_colours(page):
@@ -1035,7 +1075,7 @@ def test_label_speakers_names_the_apps_voices_after_a_call(page, server):
     page.fill("#notes", "Ask about the ladder")
     expect(page.locator("#label")).to_be_visible()
     expect(page.locator("#label")).to_be_enabled()
-    expect(page.locator("#track b")).to_have_count(2)
+    assert strip_colours(page) == [1, 2]
     server.jobs_run.clear()
     page.click("#label")
     expect(page).to_have_title("Labelling speakers - Verbatim")
@@ -1057,10 +1097,9 @@ def test_label_speakers_names_the_apps_voices_after_a_call(page, server):
     expect(page).to_have_title("Verbatim")
     expect(page.locator("#notes")).to_have_value("Ask about the ladder")
     expect(page.locator("#transcript button.at")).to_have_count(3)
-    expect(page.locator("#track b")).to_have_count(3)  # the bar is drawn again for the new paragraphs
+    assert strip_colours(page) == [1, 2, 3]  # the strip is drawn again for the new paragraphs
     for control in ("#toggle", "#tidy", "#label", "#transcript button.at >> nth=1"):
         expect(page.locator(control)).to_be_enabled()
-    expect(page.locator("#top #label")).to_have_count(0)  # the top bar is full, so the button sits with the transcript
 
 
 def test_label_speakers_names_the_voices_after_listen(page, server):
@@ -1167,7 +1206,7 @@ def test_the_dock_hint_shows_only_in_a_safari_tab(page, server, user_agent, stan
     server.build_helper([{"id": "com.apple.Safari", "name": "Safari"}])
     pretend_to_be(page, user_agent, standalone)
     open_page(page, server)
-    page.click("#mode-choice label:has(input[value=call])")
+    pick_mode(page, "call")
     page.select_option("#call-app", "com.apple.Safari")
     expect(page.locator("#dock-hint")).to_be_visible(visible=shown)
 
@@ -1177,24 +1216,23 @@ def test_the_dock_hint_shows_only_for_a_call_in_safari_before_it_starts(page, se
     pretend_to_be(page, SAFARI)
     open_page(page, server)
     hint = page.locator("#dock-hint")
-    page.click("#mode-choice label:has(input[value=call])")
+    pick_mode(page, "call")
     expect(hint).to_be_hidden()
     page.select_option("#call-app", "com.example.calls")
     expect(hint).to_be_hidden()
     page.select_option("#call-app", "com.apple.Safari")
     expect(hint).to_have_text("In a Safari tab, Safari mutes you in the call. Use Verbatim from the Dock instead.")
     expect(hint).to_be_visible()
-    page.click("#mode-choice label:has(input[value=listen])")
+    pick_mode(page, "listen")
     expect(hint).to_be_hidden()
-    page.click("#mode-choice label:has(input[value=call])")
+    pick_mode(page, "call")
     expect(hint).to_be_visible()
     start_session(page)
     expect(hint).to_be_hidden()
     expect(page.locator("#transcript .word:not(.live)")).not_to_have_count(0)
     page.click("#toggle")
     expect(page.locator("#toggle")).to_have_text("Start")
-    expect(page.locator("#mode-choice")).to_be_visible()
-    expect(hint).to_be_hidden()  # the call is over
+    expect(hint).to_be_hidden()
 
 
 def test_the_dock_icon_loads(page, server):
@@ -1202,3 +1240,287 @@ def test_the_dock_icon_loads(page, server):
     href = page.locator("link[rel=apple-touch-icon]").get_attribute("href")
     drawn = "async href => { const icon = new Image(); icon.src = href; await icon.decode(); return icon.naturalWidth; }"
     assert page.evaluate(drawn, href) == 512
+
+
+OLD = "2025-12-08-140200"
+OLD_CALL = (
+    "# Transcript, 8 December 2025, 14:02\n\n[00:00:00] Speaker 1: Is the permit in?\n\n[00:00:03] You: I sent it on Monday.\n\n"
+    "[00:00:06] Speaker 2: I can ring them.\n"
+)
+OLD_RECORD = """# Model record, 8 December 2025, 14:02
+
+## Ask, 8 December 2025, 14:05
+
+Question: Is the permit in?
+
+Yes, on Monday.
+
+Reference: plan.md
+Model: claude-opus-5-5
+Tokens: 1 input, 0 cache write, 0 cache read, 1 output
+Estimated cost: $0.000024
+
+## Tidy up, 8 December 2025, 14:07
+
+Model: claude-opus-5-5
+Tokens: 1 input, 0 cache write, 0 cache read, 1 output
+Estimated cost: $0.000024
+
+## Ask, 8 December 2025, 14:10
+
+Question: Who rings?
+
+Speaker 2.
+
+Reference: none
+Tokens: usage unknown
+Estimated cost: unknown
+"""
+
+
+@pytest.fixture
+def old(server):
+    """Save an earlier call with no audio, as live.py leaves one whose sound was deleted. Returns the folder."""
+    server.folder.mkdir()
+    (server.folder / f"{OLD}.md").write_text(OLD_CALL)
+    (server.folder / f"{OLD}-notes.md").write_text("Context: the water permit\n\nChase it")
+    (server.folder / f"{OLD}-model.md").write_text(OLD_RECORD)
+    return server.folder
+
+
+def open_old(page, server):
+    """Open the page, then the earlier call."""
+    open_page(page, server)
+    page.click("#sessions button")
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+
+
+def test_an_earlier_session_opens_with_its_transcript_notes_and_answers(page, server, old):
+    open_page(page, server)
+    expect(page.locator("#session-count")).to_have_text("1 saved on this Mac")
+    expect(page.locator("#sessions b")).to_have_text(["The water permit"])
+    expect(page.locator("#sessions .when")).to_have_text(["Call, 8 Dec 2025, 14:02"])
+    assert strip_colours(page, "#sessions canvas") == [1, 2, 3]
+    open_old(page, server)
+    expect(page.locator("#transcript .pill")).to_have_text(["Speaker 1", "You", "Speaker 2"])
+    expect(page.locator("#transcript .paragraph > p:not(.gap)")).to_have_text(["Is the permit in?", "I sent it on Monday.", "I can ring them."])
+    expect(page.locator("#notes")).to_have_value("Context: the water permit\n\nChase it")
+    expect(page.locator("#items h3")).to_have_text(["Your question"] * 2)
+    expect(page.locator("#items .asked")).to_have_text(["Who rings?", "Is the permit in?"])
+    expect(page.locator("#items .said")).to_have_text(["Speaker 2.", "Yes, on Monday."])
+    expect(page.locator("#items .when")).to_have_text(["8 December 2025, 14:10", "8 December 2025, 14:05"])
+    expect(page.locator("#items .files")).to_have_text(["Files sent: none", "Files sent: plan.md"])
+    assert strip_colours(page) == [1, 2, 3]
+
+
+def test_an_earlier_session_with_no_audio_says_so_and_still_shows_who_spoke(page, server, old):
+    open_old(page, server)
+    expect(page.locator("#status")).to_have_text("The audio for this session is missing from the transcripts folder, so it cannot be played.")
+    for control in ("#play", "#player-time", "#speed"):
+        expect(page.locator(control)).to_be_hidden()
+    expect(page.locator("#track canvas")).to_be_visible()
+
+
+def test_an_earlier_session_can_be_edited_asked_about_and_tidied(page, server, old):
+    open_old(page, server)
+    page.fill("#notes", "Context: the permit call")
+    ask(page, "Who spoke?")
+    expect(newest(page, ".said")).to_contain_text("Speaker 2: I can ring them.")
+    page.click("#tidy")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    assert (old / f"{OLD}-notes.md").read_text() == "Context: the permit call"
+    assert (old / f"{OLD}-tidy.md").exists()
+    points = page.locator("#topics").inner_text()
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text(["The permit call"])  # the list is read again
+    page.click("#sessions button")
+    expect(page.locator("#notes")).to_be_visible()
+    page.click("#show-draft")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    assert page.locator("#topics").inner_text() == points
+
+
+def test_a_session_that_ends_joins_the_list_and_another_can_start(page, server, old):
+    open_page(page, server)
+    finish_session(page)
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text([SPOKEN, "The water permit"])
+    page.click("#sessions button >> nth=1")
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+    finish_session(page)
+    expect(page.locator("#items > article")).to_have_count(0)
+    expect(page.locator("#notes")).to_have_value("")
+
+
+def test_notes_that_are_not_saved_keep_the_session_open(page, server, old):
+    open_old(page, server)
+    page.route("**/notes?*", lambda route: route.abort())
+    page.fill("#notes", "New")
+    page.click("#to-sessions")
+    expect(page.locator("#notes-status")).to_contain_text("Your latest notes are not saved.")
+    expect(page.locator("#start")).to_be_hidden()
+    page.unroute("**/notes?*")
+    expect(page.locator("#notes-status")).to_have_text("")
+    page.click("#to-sessions")
+    expect(page.locator("#start")).to_be_visible()
+
+
+def test_a_session_that_has_gone_says_what_to_do(page, server, old):
+    open_page(page, server)
+    expect(page.locator("#sessions button")).to_have_count(1)
+    (old / f"{OLD}.md").unlink()
+    page.click("#sessions button")
+    expect(page.locator("#status")).to_have_text(f"transcripts/{OLD}.md is missing. Put it back, then open the session again.")
+    expect(page.locator("#toggle")).to_be_enabled()
+    page.route("**/session?*", lambda route: route.abort())
+    page.click("#sessions button")
+    expect(page.locator("#status")).to_have_text(re.compile("^Could not open the session, because live.py did not reply."))
+
+
+def test_the_list_says_when_live_py_does_not_reply(page, server, old):
+    page.route("**/sessions", lambda route: route.abort())
+    open_page(page, server)
+    expect(page.locator("#sessions-problem")).to_have_text(re.compile("^Could not list earlier sessions, because live.py did not reply."))
+    page.unroute("**/sessions")
+    regain_focus(page)
+    expect(page.locator("#sessions button")).to_have_count(1)
+    expect(page.locator("#sessions-problem")).to_have_text("")
+
+
+def test_a_speaker_can_be_named_on_every_line(page, server, old):
+    open_old(page, server)
+    voices = page.locator("#voices .voice")
+    expect(voices).to_have_text(["You38%", "Speaker 131%", "Speaker 231%"])
+    expect(voices.nth(0)).to_be_disabled()
+    colours = pill_colours(page)
+    voices.nth(2).click()
+    page.keyboard.type("Bob")
+    page.keyboard.press("Enter")
+    expect(page.locator("#transcript .pill")).to_have_text(["Speaker 1", "You", "Bob"])
+    expect(voices).to_have_text(["You38%", "Speaker 131%", "Bob31%"])
+    assert pill_colours(page) == colours
+    saved = (old / f"{OLD}.md").read_text()
+    assert saved == OLD_CALL.replace("14:02\n\n", "14:02\n\nSpeakers named in Verbatim: Bob\n\n").replace("Speaker 2:", "Bob:")
+    voices.nth(2).click()
+    page.keyboard.type("by")
+    page.keyboard.press("Escape")
+    expect(voices.nth(2)).to_have_text("Bob31%")
+    assert (old / f"{OLD}.md").read_text() == saved
+
+
+def test_a_name_that_cannot_be_used_says_why_and_changes_nothing(page, server, old):
+    open_old(page, server)
+    page.locator("#voices .voice").nth(1).click()
+    page.keyboard.type("You")
+    page.keyboard.press("Enter")
+    expect(page.locator("#status")).to_have_text('"You" is a label Verbatim uses. Choose another name.')
+    expect(page.locator("#voices .voice").nth(1)).to_have_text("Speaker 131%")
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL
+
+
+def test_you_are_drawn_above_the_line_and_everyone_else_below(page, server, old):
+    open_old(page, server)
+    sides = page.locator("#track canvas").evaluate("""canvas => {
+      const pen = canvas.getContext("2d"), middle = Math.floor((canvas.height / 6 - 1) / 2) * 6;
+      const colour = n => getComputedStyle(canvas).getPropertyValue(`--pixel-${n}`).trim();
+      const has = (top, height, wanted) => {
+        const {data} = pen.getImageData(0, top, canvas.width, height);
+        for (let i = 0; i < data.length; i += 4) {
+          if ("#" + [0, 1, 2].map(k => data[i + k].toString(16).padStart(2, "0")).join("") === wanted) return true;
+        }
+        return false;
+      };
+      return [1, 2, 3].map(n => [has(0, middle, colour(n)), has(middle + 6, canvas.height - middle - 6, colour(n))]);
+    }""")
+    assert sides == [[True, False], [False, True], [False, True]]
+
+
+def test_a_second_click_on_stop_does_not_press_tidy_up(page, server):
+    open_page(page, server)
+    start_session(page)
+    expect(page.locator("#transcript .word:not(.live)")).to_have_count(4)
+    sent = []
+    page.on("request", lambda request: sent.append(request.url) if "/tidy" in request.url else None)
+    stop = page.locator("#toggle").bounding_box()
+    at = (stop["x"] + stop["width"] / 2, stop["y"] + 8)
+    page.mouse.click(*at)
+    expect(page.locator("#head")).to_be_visible()
+    tidy_box = page.locator("#tidy").bounding_box()
+    assert tidy_box["y"] < at[1] < tidy_box["y"] + tidy_box["height"]  # so the click would land on it
+    page.mouse.click(*at)
+    expect(page.locator("#tidy")).to_be_enabled()
+    assert sent == []
+
+
+def test_two_speakers_can_be_named_in_a_row_and_a_half_typed_name_is_not_saved(page, server, old):
+    open_old(page, server)
+    voices = page.locator("#voices .voice")
+    voices.nth(1).click()
+    page.keyboard.type("An")
+    voices.nth(1).click(delay=100)  # with a box open, this is Speaker 2
+    expect(page.locator("#voices input")).to_have_attribute("aria-label", "Name Speaker 2")
+    page.keyboard.type("Bob")
+    page.keyboard.press("Enter")
+    expect(voices).to_have_text(["You38%", "Speaker 131%", "Bob31%"])
+    expect(voices.nth(2)).to_be_focused()
+    assert (old / f"{OLD}.md").read_text().count("An:") == 0
+
+
+def test_a_late_reply_to_a_name_leaves_the_next_session_alone(page, server, old):
+    other = OLD.replace("2025", "2024")
+    (old / f"{other}.md").write_text(OLD_CALL.replace("Is the permit in?", "Another call."))
+    open_page(page, server)
+    page.click("#sessions button >> nth=0")
+    held = []
+    page.route("**/rename?*", lambda route: held.append(route))
+    page.locator("#voices .voice").nth(1).click()
+    page.keyboard.type("Ana")
+    page.keyboard.press("Enter")
+    page.click("#to-sessions")
+    page.click("#sessions button >> nth=1")
+    expect(page.locator("#transcript")).to_contain_text("Another call.")
+    with page.expect_response("**/rename?*"):
+        held[0].continue_()
+    page.evaluate("new Promise(done => setTimeout(done, 100))")
+    expect(page.locator("#transcript")).to_contain_text("Another call.")
+    expect(page.locator("#transcript .pill").first).to_have_text("Speaker 1")
+
+
+def test_a_draft_shown_again_uses_the_names_given_since(page, server, old):
+    open_old(page, server)
+    page.click("#tidy")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    page.click("#back")
+    page.locator("#voices .voice").nth(1).click()
+    page.keyboard.type("Ana")
+    page.keyboard.press("Enter")
+    expect(page.locator("#transcript .pill").first).to_have_text("Ana")
+    page.click("#show-draft")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    page.click("#back")
+    expect(page.locator("#transcript .pill")).to_have_text(["Ana", "You", "Speaker 2"])
+
+
+def test_a_lost_session_does_not_show_the_last_ones_title(page, server, old):
+    open_old(page, server)
+    start_session(page)
+    page.evaluate("session.ws.close()")
+    expect(page.locator("#status")).to_have_text(re.compile("^The connection to live.py was lost."))
+    expect(page.locator("#session-title")).to_have_text("")
+    expect(page.locator("#session-when")).to_have_text(re.compile("^Me, "))
+
+
+def test_focus_follows_the_view(page, server, old):
+    open_old(page, server)
+    expect(page.locator("#session-title")).to_be_focused()
+    page.click("#track")  # with no audio there is nothing to play, and it must not fail
+    page.click("#to-sessions")
+    expect(page.locator("#old-title")).to_be_focused()
+
+
+def test_saved_answers_show_with_no_model_connected(page, server, old, monkeypatch):
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    open_old(page, server)
+    expect(page.locator("#items .said")).to_have_text(["Speaker 2.", "Yes, on Monday."])
+    expect(page.locator("#ask-area")).to_be_hidden()
+    expect(page.locator("#tidy")).to_be_hidden()
