@@ -92,7 +92,7 @@ For a call that runs in Safari, such as Google Meet, use Verbatim from the Dock,
 If several people speak in the app, press "Label speakers" under the strip after the session ends. It transcribes the app's sound again, and starts each paragraph with "Speaker 1", "Speaker 2" and so on.
 
 - It replaces the app's text, so some words can change. The first time you press it, the transcript as it was is saved beside it, as `NAME-before-labels.md`. Later presses leave that copy alone, so it does not hold edits you made in between.
-- In a Call, the app's text is every paragraph marked "Them" or "Speaker 1", "Speaker 2" and so on. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
+- In a Call, the app's text is every paragraph marked "Them", "Speaker 1", "Speaker 2" and so on, or with a name you gave on the page. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
 - Name the speakers after you label them. Labelling again numbers them afresh, so names you gave on the page go. A name you typed into the file yourself is kept, so in a Call that person's words would appear twice.
 - `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and three minutes.
 - It needs step 2 in [SETUP.md](SETUP.md). Until then the button does not show.
