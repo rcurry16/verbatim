@@ -61,6 +61,7 @@ REFERENCE_MAX = 400_000  # characters, about 60,000 words. More would slow each 
 FILE_TIMEOUT = 1800  # seconds. A 16-minute recording takes about 25 with speakers
 FILE_TYPES = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav"}  # what the page can send, and its audio type
 TRACKS = {"you", "them", "file"}  # the microphone, the app, an uploaded file
+NAME_MAX = 40  # characters in a speaker's name
 NAME_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}"
 SAVED = {"transcript": "", "tidy": "-tidy"}  # the files the page can show in Finder, and how each one's name ends
 
@@ -98,6 +99,10 @@ class FileError(Exception):
 
 class FileTooLong(FileError):
     """Transcribing a file was stopped for taking too long."""
+
+
+class NameProblem(Exception):
+    """A speaker cannot be given a name. The message tells the user what to do."""
 
 
 class AnswerError(Exception):
@@ -270,7 +275,10 @@ def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tup
     Everything else stays as the file has it: the heading, what You said, and any line the user added or renamed.
     The app's paragraphs are the ones marked Them or Speaker 1, 2 and so on. In a session with no microphone and no
     paragraph marked You or Them, they are every paragraph that starts with a time, because Listen saves no names.
+    Names the user gave on the page go too, with the line that lists them, because the voices are numbered afresh.
     """
+    named = "".join(f"|{re.escape(name)}" for name in tidy.speaker_names(text))
+    text = tidy.SPEAKERS_LINE.sub("", text)
     call = microphone or bool(re.search(r"^\[\d+:\d\d:\d\d\] (?:You|Them): ", text, re.MULTILINE))
     kept: list[tuple[int, str]] = []  # the whole second each kept block belongs to, and its text
     app_first: dict[int, bool] = {}  # whether the app's paragraph came first in a second, as the session saved it
@@ -278,7 +286,7 @@ def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tup
     for block in re.split(r"\n\s*\n", text.strip()):
         lines, at = [], None
         for line in block.split("\n"):  # by line, so a note typed straight under the app's paragraph is kept
-            timed = re.match(r"\[(\d+):(\d\d):(\d\d)\] (?:(Them|Speaker \d+): )?", line)
+            timed = re.match(rf"\[(\d+):(\d\d):(\d\d)\] (?:(Them|Speaker \d+{named}): )?", line)
             if timed:
                 hours, minutes, seconds, speaker = timed.groups()
                 second = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
@@ -304,6 +312,64 @@ def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tup
         else:  # a block with no time, such as the heading, is not shown
             shown += [Paragraph(line.speaker, line.start, line.start, line.text, "") for line in tidy.read_transcript(block)[:1]]
     return "\n\n".join(block for _, _, block, _ in blocks) + "\n", shown
+
+
+def saved_paragraphs(text: str) -> list[Paragraph]:
+    """Return a saved transcript's paragraphs for the page to show. The file has no end times, so each ends where it starts."""
+    return [Paragraph(line.speaker, line.start, line.start, line.text, "") for line in tidy.read_transcript(text)]
+
+
+def name_speaker(text: str, old: str, new: str) -> str:
+    """Return a saved transcript with a speaker renamed on every line, and listed on a line of its own.
+
+    Raises NameProblem if the name cannot be used.
+    """
+    new = " ".join(new.split())
+    speakers = {line.speaker for line in tidy.read_transcript(text)}
+    if old not in speakers - {"", "You"}:
+        raise NameProblem(f"{old} is not in the saved transcript any more. Open the session again.")
+    if not new or len(new) > NAME_MAX or re.search("[:,]", new):
+        raise NameProblem(f"Use a name of 1 to {NAME_MAX} characters, with no colon or comma.")
+    if new in {"You", "Them"} or tidy.NUMBERED.fullmatch(new):
+        raise NameProblem(f'"{new}" is a label Verbatim uses. Choose another name.')
+    if new in speakers - {old}:
+        raise NameProblem(f"Someone else in this session is called {new}. Choose another name.")
+    names = [*(name for name in tidy.speaker_names(text) if name != old), new]
+    text = re.sub(rf"^(\[\d+:\d\d:\d\d\] ){re.escape(old)}: ", lambda found: f"{found[1]}{new}: ", text, flags=re.MULTILINE)
+    line = f"Speakers named in Verbatim: {', '.join(names)}"
+    if tidy.SPEAKERS_LINE.search(text):
+        return tidy.SPEAKERS_LINE.sub(lambda _: line, text, count=1)
+    first = re.search(r"^\[\d+:\d\d:\d\d\] ", text, re.MULTILINE)
+    at = first.start() if first else 0
+    return f"{text[:at]}{line}\n\n{text[at:]}"
+
+
+def session_kind(folder: Path, name: str, text: str) -> str:
+    """Say how a session was recorded, from its audio files, or from its transcript if they have gone."""
+    if audio_path(folder, name, "file") or text.startswith("# Transcript of "):
+        return "file"
+    you, them = (audio_path(folder, name, track) is not None for track in ("you", "them"))
+    if you or them:
+        return "call" if you and them else "me" if you else "listen"
+    return "call" if {line.speaker for line in tidy.read_transcript(text)} & {"You", "Them"} else ""
+
+
+def read_record(text: str) -> list[dict[str, str]]:
+    """Return the answers in a session's model record, newest first, as items for the page.
+
+    What Tidy up used is left out, because it has no words to show.
+    """
+    items: list[dict[str, str]] = []
+    heads = list(re.finditer(r"^## (Ask|Tidy up), (.+)$", text, re.MULTILINE))
+    for head, after in itertools.zip_longest(heads, heads[1:]):
+        if head[1] != "Ask":
+            continue
+        body = text[head.end() : after.start() if after else len(text)].strip()
+        used = re.search(r"\n\nReference: ([^\n]*)\n(?:Model: [^\n]*\n)?Tokens: [^\n]*(?:\nEstimated cost: [^\n]*)?$", body)
+        body, files = (body[: used.start()], f"Files sent: {used[1]}") if used else (body, "")
+        asked, _, said = body.partition("\n\n")
+        items.append({"when": head[2], "asked": asked.removeprefix("Question: "), "said": said, "files": files})
+    return items[::-1]
 
 
 def save(path: Path, text: str) -> None:
@@ -538,8 +604,9 @@ def sent_files(files: list[tuple[str, str]]) -> dict[str, str]:
 
 def format_answer(heading: str, question: str, text: str, files: list[str], usage: Usage) -> str:
     """Return one answer as an entry of a model record. The files are the names of the reference material sent."""
+    asked = re.sub(r"\n\s*\n", "\n", question)  # a blank line would end it
     lines = f"Reference: {', '.join(files) or 'none'}\n{format_usage(usage)}"
-    parts = [f"## {heading}", f"Question: {question}", text.strip(), lines]
+    parts = [f"## {heading}", f"Question: {asked}", text.strip(), lines]
     return "\n\n".join(part for part in parts if part)
 
 
@@ -885,6 +952,80 @@ def create_app(
         media_type = FILE_TYPES[path.suffix]
         return FileResponse(path, media_type=media_type, headers={"Cache-Control": "no-cache"})
 
+    def read_file(name: str, ending: str) -> str:
+        """Return one of a session's text files, or nothing if there is none."""
+        path = folder / f"{name}{ending}.md"
+        return path.read_text(errors="replace") if path.exists() else ""
+
+    def sessions(request: Request) -> JSONResponse:
+        """List the sessions that have a transcript, newest first, with what the page needs to draw who spoke when.
+
+        Each turn is its speaker, its start, and one digit for the length of each word. The words themselves stay here.
+        """
+        if request.headers.get("origin") != ORIGIN:
+            raise HTTPException(403)
+        found = []
+        for path in sorted(folder.glob("*.md"), reverse=True):
+            if not re.fullmatch(NAME_PATTERN, path.stem):
+                continue
+            text = path.read_text(errors="replace")
+            turns = [
+                [line.speaker, line.start, "".join(str(min(9, len(word))) for word in line.text.split())]
+                for line in tidy.read_transcript(text)
+            ]
+            title = tidy.session_title(text, read_file(path.stem, "-notes"))
+            found.append({"name": path.stem, "kind": session_kind(folder, path.stem, text), "title": title, "turns": turns})
+        return JSONResponse(found)
+
+    def session(request: Request) -> Response:
+        """Send one saved session: its transcript, notes, last draft, and the answers in its model record."""
+        name = session_name(request)
+        text, rough = read_file(name, ""), read_file(name, "-notes")
+        if not text:
+            return PlainTextResponse(f"{folder.name}/{name}.md is missing. Put it back, then open the session again.", 404)
+        lines = tidy.split_sentences(tidy.read_transcript(text))
+        saved = tidy.read_draft(read_file(name, "-tidy"), lines)
+        return JSONResponse(
+            {
+                "kind": session_kind(folder, name, text),
+                "title": tidy.session_title(text, rough),
+                "paragraphs": [asdict(paragraph) for paragraph in saved_paragraphs(text)],
+                "notes": rough,
+                "draft": saved and describe_draft(name, *saved, lines, text, read_file(name, "-tidy")),
+                "answers": read_record(read_file(name, "-model")),
+            }
+        )
+
+    async def rename(request: Request) -> Response:
+        """Give a speaker a name, on every line of the saved transcript."""
+        name = session_name(request)
+        path = folder / f"{name}.md"
+        try:
+            sent = await request.json()
+            old, new = str(sent["old"]), str(sent["new"])
+        except (ValueError, LookupError, TypeError):
+            raise HTTPException(400) from None
+        if not path.exists():
+            return PlainTextResponse(f"{folder.name}/{path.name} is missing. Put it back, then try again.", 404)
+        try:
+            text = name_speaker(path.read_text(), old, new)
+        except NameProblem as problem:
+            return PlainTextResponse(str(problem), 409)
+        save(path, text)
+        return JSONResponse([asdict(paragraph) for paragraph in saved_paragraphs(text)])
+
+    def describe_draft(name: str, result: tidy.Draft, writer: str, lines: list[tidy.Line], text: str, markdown: str) -> dict:
+        """Return a draft as the page shows it, with the transcript as the model read it."""
+        return {
+            **asdict(result),
+            "title": tidy.format_date(datetime.strptime(name, "%Y-%m-%d-%H%M%S")),
+            "writer": writer,
+            "paragraphs": [asdict(paragraph) for paragraph in saved_paragraphs(text)],
+            "sentences": [{"start": line.start, "paragraph": line.paragraph} for line in lines],
+            "markdown": markdown,
+            "saved": f"{folder.name}/{name}-tidy.md",
+        }
+
     async def notes(request: Request) -> Response:
         """Save a session's notes next to its transcript. Empty notes leave no file."""
         path = folder / f"{session_name(request)}-notes.md"
@@ -902,8 +1043,8 @@ def create_app(
         rough = (await request.body()).decode()
         if not transcript.exists():
             return PlainTextResponse(f"{folder.name}/{transcript.name} is missing. Put it back, then try again.", 404)
-        paragraphs = tidy.read_transcript(transcript.read_text())
-        lines = tidy.split_sentences(paragraphs)
+        text = transcript.read_text()
+        lines = tidy.split_sentences(tidy.read_transcript(text))
         started = datetime.strptime(name, "%Y-%m-%d-%H%M%S")
 
         def record(usage: Usage | None) -> None:
@@ -922,17 +1063,7 @@ def create_app(
         writer = usage.model if usage and usage.model else "The model"
         markdown = tidy.format_draft(result, lines, started, writer)
         save(path, markdown)
-        return JSONResponse(
-            {
-                **asdict(result),
-                "title": tidy.format_date(started),
-                "writer": writer,
-                "paragraphs": [asdict(Paragraph(line.speaker, line.start, line.start, line.text, "")) for line in paragraphs],
-                "sentences": [{"start": line.start, "paragraph": line.paragraph} for line in lines],
-                "markdown": markdown,
-                "saved": f"{folder.name}/{path.name}",
-            }
-        )
+        return JSONResponse(describe_draft(name, result, writer, lines, text, markdown))
 
     async def answer(request: Request) -> Response:
         """Answer the user's own question about a session. Streams the answer, and adds it to the session's model record.
@@ -1109,6 +1240,9 @@ def create_app(
             Route("/file", upload, methods=["POST"]),
             Route("/label", label, methods=["POST"]),
             Route("/audio", audio),
+            Route("/sessions", sessions, methods=["POST"]),  # as for /cost
+            Route("/session", session, methods=["POST"]),
+            Route("/rename", rename, methods=["POST"]),
             Route("/notes", notes, methods=["PUT"]),
             Route("/tidy", draft, methods=["POST"]),
             Route("/answer", answer, methods=["POST"]),

@@ -2336,3 +2336,161 @@ def test_speakers_are_not_labelled_while_a_file_is_transcribed(call, tmp_path):
         (409, "Another file is being transcribed. Wait for it to finish, then try again."),
         (409, wait),
     )
+
+
+HEADERS = {"origin": live.ORIGIN}
+
+
+def save_sessions(folder):
+    """Save one session of each kind, and files that are not sessions."""
+    (folder / f"{NAME}.md").write_text(CALL_SESSION)
+    for name, audio, text in (
+        ("2026-12-08-090000", "-you.wav", "# Transcript, 8 December 2026, 09:00\n\n[00:00:02] A thought about beds, seeds and what to do with the old shed.\n"),
+        ("2026-12-09-090000", "-them.wav", "# Transcript, 9 December 2026, 09:00\n\n[00:00:00] Note: hello.\n"),
+        ("2026-12-10-090000", "-file.m4a", "# Transcript of a talk, part 2.m4a, 10 December 2026, 09:00\n\n[00:00:00] Speaker 1: Hello.\n"),
+    ):
+        (folder / f"{name}.md").write_text(text)
+        (folder / f"{name}{audio}").write_text("")
+    (folder / "2026-12-09-090000-notes.md").write_text("Loud\ncontext:  radio show \n")
+    (folder / "2026-12-11-090000-you.wav").write_text("")  # no speech was heard, so it has no transcript
+    (folder / "reading list.md").write_text("Not a session")
+
+
+def test_the_sessions_are_listed_newest_first(client, transcripts):
+    save_sessions(transcripts)
+    assert client.post("/sessions", headers=HEADERS).json() == [
+        {"name": "2026-12-10-090000", "kind": "file", "title": "a talk, part 2.m4a", "turns": [["Speaker 1", 0, "6"]]},
+        {"name": "2026-12-09-090000", "kind": "listen", "title": "Radio show", "turns": [["", 0, "56"]]},
+        {
+            "name": "2026-12-08-090000",
+            "kind": "me",
+            "title": "A thought about beds, seeds and what to do",
+            "turns": [["", 2, "1755534224335"]],
+        },
+        {
+            "name": NAME,
+            "kind": "call",  # its audio has gone, but it has You and Them
+            "title": "Hello, my edit. thanks for coming is the room",
+            "turns": [["You", 0, "625"], ["Them", 1, "636234"], ["You", 4, "153"], ["You", 5, "326"], ["Them", 9, "354"]],
+        },
+    ]
+
+
+def test_no_folder_gives_an_empty_list(client):
+    assert client.post("/sessions", headers=HEADERS).json() == []
+
+
+def test_a_saved_session_is_sent_with_its_notes_draft_and_answers(client, transcripts, clock):
+    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
+    put_notes(client, "Ring the café")
+    draft = post_tidy(client, "Ring the café").json()
+    post_question(client)
+    saved = client.post("/session", params={"name": NAME}, headers=HEADERS).json()
+    assert (saved["kind"], saved["title"], saved["notes"]) == ("call", "The library is free. I'll ring.", "Ring the café")
+    assert saved["paragraphs"] == [
+        {"speaker": "Them", "start": 1, "end": 1, "final": "The library is free.", "live": ""},
+        {"speaker": "Them", "start": 9, "end": 9, "final": "I'll ring.", "live": ""},
+    ]
+    assert saved["draft"] == draft
+    [item] = saved["answers"]
+    assert (item["when"], item["asked"], item["files"]) == ("7 December 2026, 21:05", QUESTION, "Files sent: none")
+
+
+def test_a_session_with_no_draft_or_answers_says_so(client, transcripts):
+    (transcripts / f"{NAME}.md").write_text(TRANSCRIPT)
+    (transcripts / f"{NAME}-tidy.md").write_text("I rewrote this myself.")
+    saved = client.post("/session", params={"name": NAME}, headers=HEADERS).json()
+    assert (saved["draft"], saved["answers"]) == (None, [])
+
+
+def test_what_tidy_up_used_is_not_an_answer(clock):
+    first = live.format_answer("Ask, 7 December 2026, 21:05", "Who books the room?", "Dana.", ["plan.md"], USAGE)
+    last = live.format_answer("Ask, 7 December 2026, 21:09", "And when?", "Friday.", [], live.UNKNOWN)
+    record = "\n\n".join(["# Model record", first, f"## Tidy up, 7 December 2026, 21:07\n\n{TOKENS}", last])
+    assert live.read_record(record) == [
+        {"when": "7 December 2026, 21:09", "asked": "And when?", "said": "Friday.", "files": "Files sent: none"},
+        {"when": "7 December 2026, 21:05", "asked": "Who books the room?", "said": "Dana.", "files": "Files sent: plan.md"},
+    ]
+
+
+@pytest.mark.parametrize("path", ["/sessions", "/session", "/rename"])
+def test_other_websites_cannot_read_or_rename_a_session(client, transcripts, path):
+    (transcripts / f"{NAME}.md").write_text(CALL_SESSION)
+    sent = json.dumps({"old": "Them", "new": "Dana"})
+    assert client.post(path, params={"name": NAME}, content=sent, headers={"origin": "https://example.com"}).status_code == 403
+    assert (transcripts / f"{NAME}.md").read_text() == CALL_SESSION
+
+
+@pytest.mark.parametrize("path", ["/session", "/rename"])
+def test_a_session_that_is_not_there_is_explained_and_a_bad_name_is_refused(client, path):
+    sent = json.dumps({"old": "Them", "new": "Dana"})
+    missing = client.post(path, params={"name": NAME}, content=sent, headers=HEADERS)
+    assert missing.status_code == 404
+    assert missing.text.startswith(f"transcripts/{NAME}.md is missing. Put it back, then ")
+    assert client.post(path, params={"name": "../secrets"}, content=sent, headers=HEADERS).status_code == 400
+
+
+def rename(client, old, new):
+    return client.post("/rename", params={"name": NAME}, json={"old": old, "new": new}, headers=HEADERS)
+
+
+def test_a_speaker_is_renamed_on_every_line_and_can_be_renamed_again(client, transcripts):
+    path = transcripts / f"{NAME}.md"
+    path.write_text(LABELLED_CALL)
+    response = rename(client, "Speaker 2", "  Dana  (work) ")
+    assert [p["speaker"] for p in response.json()] == ["You", "Dana (work)", "Speaker 1", "You", "You", "Dana (work)"]
+    heading = "# Call with Dana, 7 December 2026\n\n"
+    named = LABELLED_CALL.replace(heading, f"{heading}Speakers named in Verbatim: Dana (work)\n\n").replace("Speaker 2:", "Dana (work):")
+    assert path.read_text() == named
+    assert rename(client, "Speaker 1", "Sam").status_code == 200
+    assert rename(client, "Dana (work)", "Dana").status_code == 200
+    assert path.read_text() == (
+        LABELLED_CALL.replace(heading, f"{heading}Speakers named in Verbatim: Sam, Dana\n\n").replace("Speaker 2:", "Dana:").replace("Speaker 1:", "Sam:")
+    )
+    assert client.post("/sessions", headers=HEADERS).json()[0]["turns"][1][0] == "Dana"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("Speaker 1", " ", "Use a name of 1 to 40 characters, with no colon or comma."),
+        ("Speaker 1", "a" * 41, "Use a name of 1 to 40 characters, with no colon or comma."),
+        ("Speaker 1", "Sam: the boss", "Use a name of 1 to 40 characters, with no colon or comma."),
+        ("Speaker 1", "Speaker 9", '"Speaker 9" is a label Verbatim uses. Choose another name.'),
+        ("Speaker 1", "You", '"You" is a label Verbatim uses. Choose another name.'),
+        ("Speaker 3", "Sam", "Speaker 3 is not in the saved transcript any more. Open the session again."),
+        ("You", "Ryan", "You is not in the saved transcript any more. Open the session again."),
+    ],
+)
+def test_a_name_that_cannot_be_used_is_explained(client, transcripts, old, new, message):
+    (transcripts / f"{NAME}.md").write_text(LABELLED_CALL)
+    response = rename(client, old, new)
+    assert (response.status_code, response.text) == (409, message)
+    assert (transcripts / f"{NAME}.md").read_text() == LABELLED_CALL
+
+
+def test_two_speakers_cannot_share_a_name(client, transcripts):
+    (transcripts / f"{NAME}.md").write_text(LABELLED_CALL)
+    assert rename(client, "Speaker 1", "Sam").status_code == 200
+    assert rename(client, "Speaker 2", "Sam").text == "Someone else in this session is called Sam. Choose another name."
+
+
+def test_labelling_a_call_again_replaces_the_named_speakers(client, call):
+    assert label(client).status_code == 200
+    assert rename(client, "Speaker 2", "Dana").status_code == 200
+    assert label(client).status_code == 200
+    assert (call / f"{NAME}.md").read_text() == LABELLED_CALL
+
+
+def test_a_line_about_speakers_that_the_user_typed_is_left_alone(client, call):
+    typed = CALL_SESSION.replace("2026\n\n", "2026\n\nSpeakers: You, Ana and Bob from the bank\n\n", 1)
+    (call / f"{NAME}.md").write_text(typed)
+    assert label(client).status_code == 200
+    assert (call / f"{NAME}.md").read_text() == LABELLED_CALL.replace("2026\n\n", "2026\n\nSpeakers: You, Ana and Bob from the bank\n\n", 1)
+
+
+def test_an_answer_is_read_back_whole(client, tmp_path, clock):
+    client = answer_client(tmp_path, "Two facts.\n\nModel: T is black.\n\nTokens: none left.", USAGE)
+    post_question(client, "One?\n\nTwo?")
+    [item] = live.read_record((tmp_path / "transcripts" / f"{NAME}-model.md").read_text())
+    assert (item["asked"], item["said"]) == ("One?\nTwo?", "Two facts.\n\nModel: T is black.\n\nTokens: none left.")
