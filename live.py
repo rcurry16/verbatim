@@ -785,6 +785,7 @@ def create_app(
     usage_log = folder / "model-usage.csv"
     written: dict[str, list[tuple[int, str]]] = {}  # the entries added to each model record, with their places
     spent: dict[str, list[Usage]] = {}  # what each session's calls used, since live.py started
+    recording: set[str] = set()  # the sessions that have not ended
 
     def spend(name: str, call: str, usage: Usage) -> None:
         """Count a call to the model towards its session's cost, and add it to the usage log."""
@@ -960,13 +961,14 @@ def create_app(
     def sessions(request: Request) -> JSONResponse:
         """List the sessions that have a transcript, newest first, with what the page needs to draw who spoke when.
 
+        One that still records is left out, so another tab cannot use a model on it, or name a speaker in a file that is still written.
         Each turn is its speaker, its start, and one digit for the length of each word. The words themselves stay here.
         """
         if request.headers.get("origin") != ORIGIN:
             raise HTTPException(403)
         found = []
         for path in sorted(folder.glob("*.md"), reverse=True):
-            if not re.fullmatch(NAME_PATTERN, path.stem):
+            if not re.fullmatch(NAME_PATTERN, path.stem) or path.stem in recording:
                 continue
             text = path.read_text(errors="replace")
             turns = [
@@ -1211,6 +1213,7 @@ def create_app(
                     await send(message)
             await send({"done": True, "saved": f"{folder.name}/{transcript.name}" if saved else None})
 
+        recording.add(name)
         await send({"name": name})
         try:
             async with (
@@ -1222,6 +1225,7 @@ def create_app(
                 for stream in streams:
                     tasks.create_task(stream.transcribe())
         finally:
+            recording.discard(name)
             for stream in streams:
                 stream.stop()
         if connected:

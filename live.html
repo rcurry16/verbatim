@@ -128,6 +128,8 @@
   #notes-status { margin: 0 0 0.9rem; font-weight: 650; color: var(--accent); }
   #notes-status:empty { display: none; }
   #transcript-pane { flex-grow: 4; margin-block: 1rem; border-radius: 20px; background: var(--bar); scroll-padding: 1rem 0; }
+  /* With no panel beside it, it would touch the edge of the window */
+  #transcript-pane:has(+ [hidden]), .no-model #transcript-pane:not(:has(+ #questions-pane .item)) { margin-right: 1rem; }
 
   /* Only the items scroll, so the question box stays in view */
   #questions-pane { flex: none; width: clamp(18rem, 27vw, 24rem); display: flex; flex-direction: column; overflow: hidden; }
@@ -1346,7 +1348,7 @@ async function start() {
       showTitle();
     };
     const track = stream.getAudioTracks()[0];
-    track.onended = () => setStatus("The microphone disconnected. Press Stop, then Start to use another.");
+    track.onended = () => setStatus("The microphone disconnected. Press Stop, then start a new session to use another.");
     const showMuted = () => {
       if (track.muted) setStatus(MUTED);
       else if ($("status").textContent === MUTED) setStatus("");

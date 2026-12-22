@@ -614,6 +614,32 @@ def test_nothing_on_the_page_uses_a_model_while_a_session_records(page, server, 
     expect(page.locator("#questions-pane")).to_be_visible()
 
 
+def test_a_session_that_records_is_not_listed_in_another_tab_until_it_ends(page, server):
+    open_page(page, server)
+    start_session(page)
+    expect(page.locator("#transcript .word:not(.live)")).to_have_count(4)  # so its transcript is saved
+    other = page.context.new_page()
+    with other.expect_response("**/sessions") as listed:
+        other.goto(server.url)
+    assert listed.value.json() == []
+    page.click("#toggle")
+    expect(page.locator("#head")).to_be_visible()  # so the session has ended
+    regain_focus(other)
+    expect(other.locator("#sessions b")).to_have_text([SPOKEN])
+
+
+def test_the_transcript_keeps_clear_of_the_edge_with_no_panel_beside_it(page, server, monkeypatch):
+    monkeypatch.setattr(tidy, "has_credentials", lambda: False)
+    gap = "innerWidth - $('transcript-pane').getBoundingClientRect().right"
+    open_page(page, server)
+    start_session(page)
+    assert page.evaluate(gap) == 16
+    expect(page.locator("#transcript .word:not(.live)")).to_have_count(4)
+    page.click("#toggle")
+    expect(page.locator("#head")).to_be_visible()
+    assert page.evaluate(gap) == 16
+
+
 def test_the_panel_shows_when_the_connection_is_lost_during_a_session(page, server):
     open_page(page, server)
     start_session(page)
