@@ -8,13 +8,17 @@ import json
 import re
 import socket
 import threading
+import wave
 
 import pytest
+import test_live
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
 import live
-import test_live
+import models
+import sessions
+import setup_check
 import tidy
 from live_session import Segment
 
@@ -64,11 +68,14 @@ class Server:
         self.jobs_run.set()
         self.answers_run = threading.Event()  # the model answers only while this is set
         self.answers_run.set()
+        self.titles_run = threading.Event()  # a title is written only while this is set
+        self.titles_run.set()
         listener = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://localhost:{listener.getsockname()[1]}"
         monkeypatch.setattr(live, "ORIGIN", self.url)
-        monkeypatch.setattr(live, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")  # not built
-        monkeypatch.setattr(live, "speaker_model_ready", lambda: self.speakers_ready)
+        monkeypatch.setattr(setup_check, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")  # not built
+        self.trash = test_live.install_fake_trash(tmp_path, monkeypatch)
+        monkeypatch.setattr(setup_check, "speaker_model_ready", lambda: self.speakers_ready)
         for name in ("TRANSCRIBE_MODEL_URL", "TRANSCRIBE_MODEL", "TRANSCRIBE_CLAUDE_MODEL"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(tidy, "has_credentials", lambda: True)
@@ -95,6 +102,10 @@ class Server:
             async for part in test_live.fake_answer(system, user):
                 yield part
 
+        async def title(text):
+            await live.asyncio.to_thread(self.titles_run.wait)
+            return "Shed Roof Repair"
+
         app = live.create_app(
             test_live.fake_transcribe,
             write,
@@ -103,6 +114,7 @@ class Server:
             answer,
             tmp_path / "reference",
             lambda path: None,
+            title=title,
         )
         self.uvicorn = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         self.thread = threading.Thread(target=self.uvicorn.run, kwargs={"sockets": [listener]})
@@ -110,7 +122,7 @@ class Server:
 
     def build_helper(self, apps):
         """Stand in for the CallAudio helper, with these apps running."""
-        helper = live.CALL_AUDIO_APP / "Contents" / "MacOS" / "CallAudio"
+        helper = setup_check.CALL_AUDIO_APP / "Contents" / "MacOS" / "CallAudio"
         helper.parent.mkdir(parents=True)
         helper.write_text(f"#!/bin/sh\necho '{json.dumps(apps)}'\n")
         helper.chmod(0o755)
@@ -118,6 +130,7 @@ class Server:
     def stop(self):
         self.jobs_run.set()
         self.answers_run.set()
+        self.titles_run.set()
         self.uvicorn.should_exit = True
         self.thread.join()
 
@@ -526,7 +539,7 @@ def test_a_question_is_sent_with_enter_and_shift_enter_adds_a_line(page, server)
     expect(page.locator("#question")).to_have_value("What rate?\nAnd when?")
     assert sent == []
     page.keyboard.press("Enter")
-    expect(newest(page, ".said")).to_have_text(f"{live.QUESTION_PROMPT}|{asked('What rate? And when?')}")
+    expect(newest(page, ".said")).to_have_text(f"{models.QUESTION_PROMPT}|{asked('What rate? And when?')}")
     assert newest(page, ".asked").text_content() == "What rate?\nAnd when?"
     expect(page.locator("#question")).to_have_value("")
     page.fill("#question", "Who spoke?")
@@ -567,7 +580,7 @@ def test_a_question_sends_the_transcript_grey_text_too_the_notes_and_the_files(p
     transcript = "You: What is the rate?\nThem: It is nine hundred"
     material = "Reference material:\n\n## rates.md\n\nThe day rate is 900.\n\n## cv.txt\n\nTen years of plumbing."
     assert newest(page, ".said").text_content() == (
-        f"{live.QUESTION_PROMPT}\n\n{material}|{asked('What did they say?', transcript, 'Ask about VAT')}"
+        f"{models.QUESTION_PROMPT}\n\n{material}|{asked('What did they say?', transcript, 'Ask about VAT')}"
     )
     [record] = server.folder.glob("*-model.md")
     assert re.search(r"^## Ask, .+\n\nQuestion: What did they say\?\n", record.read_text(), re.MULTILINE)
@@ -877,7 +890,7 @@ NO_REPLY = (
     [
         ("no key", "Could not answer the question. Claude needs a sign-in."),
         ("silent", "Could not answer the question. The model gave no answer. Press Ask again."),
-        ("cut off", f"{live.QUESTION_PROMPT}| Claude stopped early."),
+        ("cut off", f"{models.QUESTION_PROMPT}| Claude stopped early."),
     ],
 )
 def test_a_question_that_fails_says_why_and_stays_in_the_box(page, server, question, shown):
@@ -1317,7 +1330,7 @@ def old(server):
 def open_old(page, server):
     """Open the page, then the earlier call."""
     open_page(page, server)
-    page.click("#sessions button")
+    page.click("#sessions .open")
     expect(page.locator("#session-title")).to_have_text("The water permit")
 
 
@@ -1359,7 +1372,7 @@ def test_an_earlier_session_can_be_edited_asked_about_and_tidied(page, server, o
     points = page.locator("#topics").inner_text()
     page.click("#to-sessions")
     expect(page.locator("#sessions b")).to_have_text(["The permit call"])  # the list is read again
-    page.click("#sessions button")
+    page.click("#sessions .open")
     expect(page.locator("#notes")).to_be_visible()
     page.click("#show-draft")
     expect(page.locator("#draft-pane")).to_be_visible()
@@ -1371,7 +1384,7 @@ def test_a_session_that_ends_joins_the_list_and_another_can_start(page, server, 
     finish_session(page)
     page.click("#to-sessions")
     expect(page.locator("#sessions b")).to_have_text([SPOKEN, "The water permit"])
-    page.click("#sessions button >> nth=1")
+    page.click("#sessions .open >> nth=1")
     expect(page.locator("#session-title")).to_have_text("The water permit")
     finish_session(page)
     expect(page.locator("#items > article")).to_have_count(0)
@@ -1393,13 +1406,13 @@ def test_notes_that_are_not_saved_keep_the_session_open(page, server, old):
 
 def test_a_session_that_has_gone_says_what_to_do(page, server, old):
     open_page(page, server)
-    expect(page.locator("#sessions button")).to_have_count(1)
+    expect(page.locator("#sessions .open")).to_have_count(1)
     (old / f"{OLD}.md").unlink()
-    page.click("#sessions button")
+    page.click("#sessions .open")
     expect(page.locator("#status")).to_have_text(f"transcripts/{OLD}.md is missing. Put it back, then open the session again.")
     expect(page.locator("#toggle")).to_be_enabled()
     page.route("**/session?*", lambda route: route.abort())
-    page.click("#sessions button")
+    page.click("#sessions .open")
     expect(page.locator("#status")).to_have_text(re.compile("^Could not open the session, because live.py did not reply."))
 
 
@@ -1409,7 +1422,7 @@ def test_the_list_says_when_live_py_does_not_reply(page, server, old):
     expect(page.locator("#sessions-problem")).to_have_text(re.compile("^Could not list earlier sessions, because live.py did not reply."))
     page.unroute("**/sessions")
     regain_focus(page)
-    expect(page.locator("#sessions button")).to_have_count(1)
+    expect(page.locator("#sessions .open")).to_have_count(1)
     expect(page.locator("#sessions-problem")).to_have_text("")
 
 
@@ -1496,14 +1509,14 @@ def test_a_late_reply_to_a_name_leaves_the_next_session_alone(page, server, old)
     other = OLD.replace("2025", "2024")
     (old / f"{other}.md").write_text(OLD_CALL.replace("Is the permit in?", "Another call."))
     open_page(page, server)
-    page.click("#sessions button >> nth=0")
+    page.click("#sessions .open >> nth=0")
     held = []
     page.route("**/rename?*", lambda route: held.append(route))
     page.locator("#voices .voice").nth(1).click()
     page.keyboard.type("Ana")
     page.keyboard.press("Enter")
     page.click("#to-sessions")
-    page.click("#sessions button >> nth=1")
+    page.click("#sessions .open >> nth=1")
     expect(page.locator("#transcript")).to_contain_text("Another call.")
     with page.expect_response("**/rename?*"):
         held[0].continue_()
@@ -1550,3 +1563,489 @@ def test_saved_answers_show_with_no_model_connected(page, server, old, monkeypat
     expect(page.locator("#items .said")).to_have_text(["Speaker 2.", "Yes, on Monday."])
     expect(page.locator("#ask-area")).to_be_hidden()
     expect(page.locator("#tidy")).to_be_hidden()
+
+
+NEWER = OLD.replace("-08-", "-09-")
+
+
+@pytest.fixture
+def two(old):
+    """Save a second, newer session, with sound that can be played. Returns the folder."""
+    (old / f"{NEWER}.md").write_text(OLD_CALL.replace("Is the permit in?", "Another call."))
+    for track in ("you", "them"):
+        with wave.open(str(old / f"{NEWER}-{track}.wav"), "wb") as sound:
+            sound.setparams((1, 2, 16000, 0, "NONE", ""))
+            sound.writeframes(bytes(16000 * 2 * 8))
+    return old
+
+
+def names_in(folder):
+    return sorted(path.name for path in folder.iterdir())
+
+
+def open_newer(page, server):
+    """Open the page, then the newer of the two sessions."""
+    open_page(page, server)
+    page.click("#sessions .open >> nth=0")
+    expect(page.locator("#session-title")).to_have_text("Another call. I sent it on Monday. I can")
+    expect(page.locator("#delete-audio")).to_be_visible()
+
+
+MOVED_SESSION = "The session is in the Trash. To free the space, empty the Trash."
+MOVED_AUDIO = "The audio is in the Trash. To free the space, empty the Trash. The text is still here."
+GONE = "The audio for this session is missing from the transcripts folder, so it cannot be played."
+
+
+def test_a_session_is_deleted_from_the_list_only_after_the_question_is_answered(page, server, two):
+    open_page(page, server)
+    before = names_in(two)
+    page.get_by_role("button", name="Delete session, The water permit, 8 Dec 2025, 14:02").click()
+    question = page.get_by_role("dialog", name="Delete this session?")
+    expect(question).to_contain_text("The water permit, 8 Dec 2025, 14:02")
+    expect(question.get_by_role("button", name="Cancel")).to_be_focused()
+    question.get_by_role("button", name="Cancel").click()
+    expect(question).to_be_hidden()
+    assert (names_in(two), names_in(server.trash)) == (before, [])
+    page.get_by_role("button", name="Delete session, The water permit").click()
+    question.get_by_role("button", name="Delete session").click()
+    expect(page.locator("#status")).to_have_text(MOVED_SESSION)
+    expect(page.locator("#sessions .open")).to_have_count(1)
+    expect(page.locator("#sessions b")).to_have_text(["Another call. I sent it on Monday. I can"])
+    assert names_in(server.trash) == [f"{OLD}-model.md", f"{OLD}-notes.md", f"{OLD}.md"]
+    assert names_in(two) == [f"{NEWER}-them.wav", f"{NEWER}-you.wav", f"{NEWER}.md"]
+
+
+def test_an_open_session_is_deleted_with_the_keyboard(page, server, two):
+    open_page(page, server)
+    page.click("#sessions .open >> nth=1")
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+    page.locator("#delete-session").focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#delete-cancel")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#delete-dialog")).to_be_hidden()
+    expect(page.locator("#delete-session")).to_be_focused()
+    assert names_in(server.trash) == []
+    page.keyboard.press("Enter")
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    expect(page.locator("#start")).to_be_visible()
+    expect(page.locator("#status")).to_have_text(MOVED_SESSION)
+    expect(page.locator("#sessions .open")).to_have_count(1)
+    expect(page.locator("#old-title")).to_be_focused()
+    assert f"{OLD}.md" in names_in(server.trash)
+
+
+def test_the_audio_is_deleted_and_the_session_still_opens(page, server, two):
+    open_newer(page, server)
+    text = page.locator("#transcript").inner_text()
+    expect(page.locator("#label")).to_be_visible()
+    page.focus("#delete-audio")
+    page.keyboard.press("Enter")
+    question = page.get_by_role("dialog", name="Delete the audio of this session?")
+    expect(question).to_contain_text("Another call. I sent it on Monday. I can, 9 Dec 2025, 14:02")
+    expect(question).to_contain_text("Playback and Label speakers will no longer work for this session.")
+    question.get_by_role("button", name="Cancel").click()
+    assert names_in(server.trash) == []
+    page.click("#delete-audio")
+    question.get_by_role("button", name="Delete audio").click()
+    expect(page.locator("#status")).to_have_text(MOVED_AUDIO)
+    without = ("#play", "#player-time", "#speed", "#delete-audio", "#label")
+    for control in without:
+        expect(page.locator(control)).to_be_hidden()
+    assert names_in(server.trash) == [f"{NEWER}-them.wav", f"{NEWER}-you.wav"]
+    page.click("#tidy")
+    page.click("#back")
+    expect(page.locator("#label")).to_be_hidden()
+    page.click("#to-sessions")
+    page.click("#sessions .open >> nth=0")
+    expect(page.locator("#status")).to_have_text(GONE)
+    assert page.locator("#transcript").inner_text() == text
+    for control in without:
+        expect(page.locator(control)).to_be_hidden()
+
+
+def test_notes_typed_just_before_a_delete_do_not_come_back(page, server, old):
+    open_old(page, server)
+    held = []
+    page.route("**/notes?*", lambda route: held.append(route))
+    page.fill("#notes", "Typed just before")
+    deleted = []
+    page.on("request", lambda request: deleted.append(request.url) if "/delete?" in request.url else None)
+    page.click("#delete-session")
+    page.click("#delete-yes")
+    page.wait_for_timeout(300)
+    assert (len(held), deleted) == (1, [])  # the delete waits for the save
+    held[0].continue_()
+    expect(page.locator("#status")).to_have_text(MOVED_SESSION)
+    page.wait_for_timeout(1200)  # longer than the page waits to save again
+    assert names_in(old) == []
+    assert (server.trash / f"{OLD}-notes.md").read_text() == "Typed just before"
+
+
+def test_notes_that_could_not_be_saved_do_not_stop_a_delete_or_come_back(page, server, old):
+    open_old(page, server)
+    page.route("**/notes?*", lambda route: route.abort())
+    page.fill("#notes", "Never saved")
+    expect(page.locator("#notes-status")).to_contain_text("Your latest notes are not saved.")
+    page.click("#delete-session")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(MOVED_SESSION)
+    page.unroute("**/notes?*")
+    page.wait_for_timeout(1200)
+    assert names_in(old) == []
+
+
+def test_notes_typed_in_another_tab_after_a_delete_say_so(page, server, old):
+    open_old(page, server)
+    (old / f"{OLD}-notes.md").unlink()
+    page.evaluate("name => fetch(`/delete?name=${name}&what=session`, {method: 'POST'})", OLD)
+    page.fill("#notes", "Too late")
+    expect(page.locator("#status")).to_have_text(re.compile("^This session is in the Trash, so your notes are not saved."))
+    assert names_in(old) == []
+    page.click("#to-sessions")
+    expect(page.locator("#start")).to_be_visible()
+
+
+@pytest.mark.parametrize("control", ["#delete-session", "#delete-audio"])
+def test_a_refused_delete_says_why_and_can_be_tried_again(page, server, two, control):
+    open_newer(page, server)
+    server.answers_run.clear()
+    ask(page, "Who spoke?")
+    page.click(control)
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(
+        "Label speakers, Tidy up or an answer is still running for this session. Wait for it to finish, then try again."
+    )
+    expect(page.locator(control)).to_be_enabled()
+    expect(page.locator(control)).to_be_focused()
+    page.fill("#notes", "Still here")
+    server.answers_run.set()
+    expect(newest(page, ".said")).to_contain_text("Another call.")
+    expect(page.locator("#session-title")).to_be_visible()
+    assert names_in(server.trash) == []
+    page.click(control)
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(MOVED_SESSION if control == "#delete-session" else MOVED_AUDIO)
+
+
+def test_a_file_that_cannot_be_moved_is_named_on_the_page(page, server, old):
+    open_page(page, server)
+    stuck = old / f"{OLD}-notes.md"
+    stuck.chmod(0o444)
+    page.click("#sessions .delete")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(
+        f"Could not move transcripts/{stuck.name} to the Trash, so the session is not deleted yet. "
+        "Some of its other files are in the Trash already. Check in Finder that the file is not locked, then try again."
+    )
+    expect(page.locator("#sessions .open")).to_have_count(1)
+
+
+def test_a_delete_says_so_when_live_py_does_not_reply(page, server, old):
+    open_old(page, server)
+    page.route("**/delete?*", lambda route: route.abort())
+    page.click("#delete-session")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(
+        "Could not check that it was deleted, because live.py did not reply. Check it is running in the terminal, then try again."
+    )
+    expect(page.locator("#delete-session")).to_be_enabled()
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+
+
+def test_delete_says_so_when_live_py_hangs(page, server, old):
+    page.add_init_script("const timeout = AbortSignal.timeout; AbortSignal.timeout = ms => timeout.call(AbortSignal, ms / 100)")
+    open_old(page, server)
+    page.route("**/delete?*", lambda route: None)
+    page.click("#delete-session")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(re.compile("^Could not check that it was deleted"))
+
+
+def test_the_top_of_an_open_session_stays_on_one_row_with_the_delete_controls(page, server, two):
+    open_newer(page, server)
+    middles = """ids => ids.map(id => { const box = $(id).getBoundingClientRect(); return Math.round(box.top + box.height / 2); })"""
+
+    def rows():
+        return [
+            len(set(page.evaluate(middles, ["to-sessions", "session-title", "edit-title", "session-when"]))),
+            len(set(page.evaluate(middles, ["play", "track", "player-time", "speed", "delete-audio"]))),
+            page.evaluate("Math.round($('voices-row').getBoundingClientRect().height / $('delete-session').getBoundingClientRect().height)"),
+        ]
+
+    assert rows() == [1, 1, 1]
+    page.click("#tidy")
+    expect(page.locator("#draft-pane")).to_be_visible()
+    assert rows() == [1, 1, 1]
+    page.click("#back")
+    expect(page.locator("#show-draft")).to_be_visible()
+    assert rows() == [1, 1, 1]
+    assert page.evaluate("document.documentElement.scrollWidth") == 1280
+
+
+def test_edit_title_sits_beside_the_title_and_a_long_title_leaves_room_for_it(page, server, old):
+    open_old(page, server)
+    gap = "$('edit-title').getBoundingClientRect().left - $('session-title').getBoundingClientRect().right"
+    assert 0 < page.evaluate(gap) < 20
+    page.click("#tidy")
+    page.click("#back")
+    expect(page.locator("#show-draft")).to_have_text("Show tidied notes")
+    page.click("#edit-title")
+    page.keyboard.type("A long title " * 6)
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text(("A long title " * 6).strip())
+    assert 0 < page.evaluate(gap) < 20
+    assert page.evaluate("$('session-title').clientWidth") > 200
+    assert page.evaluate("document.documentElement.scrollWidth") == 1280
+
+
+def test_nothing_offers_a_delete_while_a_session_records(page, server, old):
+    open_page(page, server)
+    start_session(page)
+    for control in ("#delete-session", "#delete-audio", "#sessions .delete"):
+        expect(page.locator(control)).to_be_hidden()
+
+
+def test_the_delete_controls_are_off_while_another_job_runs(page, server, two):
+    open_newer(page, server)
+    server.jobs_run.clear()
+    page.click("#label")
+    for control in ("#delete-session", "#delete-audio"):
+        expect(page.locator(control)).to_be_disabled()
+    server.jobs_run.set()
+    expect(page.locator("#status")).to_have_text(f"Saved to transcripts/{NEWER}.md")
+    for control in ("#delete-session", "#delete-audio"):
+        expect(page.locator(control)).to_be_enabled()
+
+
+def test_a_shortcut_does_nothing_while_the_question_is_open(page, server, old):
+    open_page(page, server)
+    page.click("#sessions .delete")
+    page.keyboard.press("Control+Shift+S")
+    page.click("#delete-cancel")
+    page.wait_for_timeout(300)
+    expect(page.locator("#toggle")).to_have_text("Start")
+    expect(page.locator("#band")).to_be_hidden()
+
+
+def test_notes_that_were_not_saved_are_saved_after_the_audio_is_deleted(page, server, two):
+    open_newer(page, server)
+    page.route("**/notes?*", lambda route: route.abort())
+    page.fill("#notes", "Keep this")
+    expect(page.locator("#notes-status")).to_contain_text("Your latest notes are not saved.")
+    page.click("#delete-audio")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(MOVED_AUDIO)
+    page.unroute("**/notes?*")
+    expect(page.locator("#notes-status")).to_have_text("")
+    assert (two / f"{NEWER}-notes.md").read_text() == "Keep this"
+
+
+def test_audio_the_browser_cannot_play_can_still_be_deleted(page, server, old):
+    (old / f"{OLD}-them.wav").write_text("not sound")
+    open_old(page, server)
+    expect(page.locator("#play")).to_be_hidden()
+    page.click("#delete-audio")
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(MOVED_AUDIO)
+    expect(page.locator("#delete-audio")).to_be_hidden()
+    assert names_in(server.trash) == [f"{OLD}-them.wav"]
+
+
+def test_a_recording_that_fails_to_start_does_not_offer_to_delete_the_last_session(page, server, two, monkeypatch):
+    open_newer(page, server)
+    page.click("#to-sessions")
+
+    def full(*args):
+        raise OSError("No space left on device")
+
+    stream = live.Stream
+    monkeypatch.setattr(live, "Stream", full)
+    page.click("#toggle")
+    expect(page.locator("#status")).to_have_text(re.compile("^The connection to live.py was lost."))
+    expect(page.locator("#head")).to_be_visible()
+    for control in ("#delete-session", "#delete-audio", "#edit-title"):
+        expect(page.locator(control)).to_be_hidden()
+    monkeypatch.setattr(live, "Stream", stream)
+    page.click("#to-sessions")
+    page.click("#sessions .open >> nth=0")
+    expect(page.locator("#delete-session")).to_be_visible()
+
+
+def test_the_reason_a_delete_failed_is_in_view_from_low_in_a_long_list(page, server, old):
+    for second in range(1, 40):
+        (old / f"{OLD[:-2]}{second:02}.md").write_text(OLD_CALL)
+    (old / f"{OLD}-notes.md").chmod(0o444)
+    open_page(page, server)
+    page.locator("#sessions .delete").last.click()  # the oldest
+    page.click("#delete-yes")
+    expect(page.locator("#status")).to_have_text(re.compile("^Could not move"))
+    expect(page.locator("#status")).to_be_in_viewport()
+
+
+def test_a_title_written_after_a_session_shows_on_the_page_and_in_the_list_without_a_reload(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    finish_session(page)
+    title = page.locator("#session-title")
+    expect(title).to_have_text(SPOKEN)
+    expect(page.locator("#status")).to_have_text(re.compile("^Saved to transcripts/"))
+    server.titles_run.set()
+    expect(title).to_have_text("Shed Roof Repair")
+    server.titles_run.clear()
+    start_session(page)
+    expect(page.locator("#transcript")).to_contain_text(SPOKEN)
+    page.click("#toggle")
+    expect(title).to_have_text(SPOKEN)
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text([SPOKEN, "Shed Roof Repair"])
+    server.titles_run.set()
+    expect(page.locator("#sessions b")).to_have_text(["Shed Roof Repair", "Shed Roof Repair"])
+
+
+def test_a_title_can_be_edited_left_as_it_was_and_taken_away(page, server, old):
+    open_old(page, server)
+    title, box, edit = (page.locator(f"#{name}") for name in ("session-title", "title-box", "edit-title"))
+    when = "Call, 8 Dec 2025, 14:02"
+    expect(page.locator("#session-when")).to_have_text(when)
+    edit.click()
+    expect(box).to_be_focused()
+    expect(box).to_have_value("The water permit")
+    expect(title).to_be_hidden()
+    page.keyboard.type("Half")  # the old title is selected, so this replaces it
+    page.keyboard.press("Escape")
+    expect(title).to_have_text("The water permit")
+    expect(edit).to_be_focused()
+    edit.click()
+    page.keyboard.type("Half")
+    page.click("#notes")
+    expect(box).to_have_count(0)
+    expect(title).to_have_text("The water permit")
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL
+    edit.click()
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("Pond plans")
+    expect(edit).to_be_focused()
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL.replace("14:02\n\n", "14:02\n\nTitle typed in Verbatim: Pond plans\n\n")
+    expect(page.locator("#session-when")).to_have_text(when)
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text("Pond plans")
+    expect(page.locator("#sessions .open .when")).to_have_text(when)
+    page.click("#sessions .open")
+    expect(title).to_have_text("Pond plans")
+    edit.click()
+    page.keyboard.press("Backspace")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("The water permit")
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL
+
+
+def test_a_title_can_be_typed_while_speakers_are_labelled(page, server):
+    name = finish_session_with_an_app(page, server, "call")
+    server.jobs_run.clear()
+    page.click("#label")
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    server.jobs_run.set()
+    expect(page.locator("#status")).to_have_text(f"Saved to transcripts/{name}.md")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    assert "\n\nTitle typed in Verbatim: Pond plans\n\n" in (server.folder / f"{name}.md").read_text()
+
+
+def test_a_title_that_arrives_while_the_user_types_one_does_not_disturb_it(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    finish_session(page)
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    page.click("#edit-title")
+    page.keyboard.type("Pond")
+    with page.expect_response(lambda response: "/title" in response.url and response.request.method == "POST"):
+        server.titles_run.set()
+    page.keyboard.type(" plans")
+    expect(page.locator("#title-box")).to_have_value("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+
+
+def test_the_first_words_can_be_kept_when_a_title_arrives_with_the_box_open(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    name = finish_session(page)
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    page.click("#edit-title")
+    server.titles_run.set()
+    expect(page.locator("#session-title")).to_have_text("Shed Roof Repair")  # behind the box
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    assert f"\n\nTitle typed in Verbatim: {SPOKEN}\n\n" in (server.folder / f"{name}.md").read_text()
+
+
+def test_a_title_that_is_not_saved_says_why(page, server, old):
+    open_old(page, server)
+    (old / f"{OLD}.md").unlink()
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#status")).to_have_text(f"transcripts/{OLD}.md is missing. Put it back, then try again.")
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+    page.route("**/title?*", lambda route: route.abort())
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#status")).to_have_text(re.compile("^Could not save the title, because live.py did not reply."))
+    page.unroute("**/title?*")
+    (old / f"{OLD}.md").write_text(OLD_CALL)
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    expect(page.locator("#status")).to_have_text("")
+
+
+def test_a_file_with_no_speech_has_no_title_to_edit(page, server, monkeypatch):
+    async def nothing(path, speakers, clean=False):
+        return []
+
+    monkeypatch.setattr(test_live, "fake_transcribe_file", nothing)
+    open_page(page, server)
+    choose_file(page)
+    page.click("#toggle")
+    expect(page.locator("#session-when")).to_have_text(re.compile("^File, "))
+    expect(page.locator("#to-sessions")).to_be_enabled()  # the reply has been shown
+    expect(page.locator("#edit-title")).to_be_hidden()
+
+
+def test_sessions_are_grouped_by_date_and_a_group_can_be_folded(page, server):
+    server.folder.mkdir()
+    for name in ("2025-12-08-140200", "2026-11-30-090000", "2026-12-01-090000", "2026-12-21-090000", "2026-12-22-235900", "2026-12-23-000100"):
+        (server.folder / f"{name}.md").write_text(OLD_CALL)
+    page.clock.set_fixed_time("2026-12-23T12:00:00")
+    open_page(page, server)
+    groups = page.locator("#sessions summary")
+    expect(groups).to_have_text(["Today1", "Yesterday1", "December 20262", "November 20261", "December 20251"])
+    rows = page.locator("#sessions details >> nth=2").locator(".open")
+    expect(rows).to_have_count(2)
+    groups.nth(2).click()
+    expect(rows.first).to_be_hidden()
+    page.locator("#sessions .open").first.click()
+    expect(page.locator("#head")).to_be_visible()
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b").first).to_have_text("Pond plans")  # the list was drawn again
+    expect(rows.first).to_be_hidden()
+    groups.nth(2).press("Enter")
+    expect(rows.first).to_be_visible()
+    assert strip_colours(page, "#sessions details >> nth=2 >> canvas >> nth=0") == [1, 2, 3]
+    page.clock.set_fixed_time("2026-12-24T12:00:00")
+    regain_focus(page)
+    expect(groups).to_have_text(["Yesterday1", "December 20263", "November 20261", "December 20251"])

@@ -1,13 +1,13 @@
 # Set up
 
-This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 4 are optional. Do only the ones you want.
+This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 6 are optional. Do only the ones you want.
 
-Transcribing runs on your Mac. Step 4 connects a model for drafts and questions, which can run on your Mac or online.
+Transcribing runs on your Mac, and so do the titles in step 6. Step 4 connects a model for tidied notes and questions, which can run on your Mac or online.
 
 ## What you need
 
 - A Mac with Apple silicon (M1 or later).
-- macOS 14.4 or later to record an app's sound (Call and Listen).
+- macOS 14.4 or later to record an app's sound (Call and Listen), 15 or later to delete sessions from the page, and 26 or later for titles (step 6).
 - About 2 GB of disk space.
 - [Homebrew](https://brew.sh). Then install `uv` and `ffmpeg`:
 
@@ -43,7 +43,7 @@ To see which steps are done, at any time:
 uv run live.py --check
 ```
 
-It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the model in use. It only reports, and it works while `live.py` runs in another terminal. For step 4 it checks that your settings are there, not that the model answers.
+It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the model in use. It only reports, and it works while `live.py` runs in another terminal. For step 4 it checks that your settings are there, not that the model answers. For step 5 it checks that the package is installed, not that Claude is connected. For step 6 it asks macOS whether Apple's model is ready, and writes no title.
 
 ## 2. Label speakers (optional)
 
@@ -108,7 +108,7 @@ TRANSCRIBE_MODEL=the-name-of-your-model
 - Set the model's context length, which is how much text it can read at once, to at least 32,000 tokens for an hour-long call. Some servers start with much less, and can drop the start of a long transcript without saying so.
 - If answers show the model's thinking, turn on the setting in your server that keeps reasoning separate.
 - If only one of the two lines is set, or the address does not start with `http://` or `https://`, Verbatim uses no model. It does not use Claude instead.
-- A bigger model usually writes better drafts, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
+- A bigger model usually writes better tidied notes, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
 
 ### Claude
 
@@ -134,6 +134,79 @@ ant auth login
 A browser tab opens. Sign in to the Console, or create an account, and approve. The sign-in runs out after some weeks, so run `ant auth login` again when the page asks for a sign-in. If you use Claude Code, keep its own login current. If its login runs out, Claude Code can switch to this sign-in and bill your Console account.
 
 A key set in the terminal takes priority over `.env`. A key also takes priority over a sign-in.
+
+## 5. Search your sessions from Claude (optional)
+
+This lets Claude Desktop or Claude Code search and read your saved sessions, so you can ask "What did we agree about pricing last week?". It is separate from step 4, and needs no API key.
+
+**Before you start:** the parts of your transcripts, notes and tidied notes that Claude looks up go to Anthropic, with each session's title, date and speakers. This is so even if you connected a model on your own Mac in step 4. Claude decides what to look up, in any chat where the tools are on. What it reads also counts towards your Claude plan's limits.
+
+Transcripts hold other people's words, which could include instructions meant for Claude. Verbatim's tools can only read, and they label the text as quoted. Take more care in a chat that also has tools that can send or delete things.
+
+First install the package:
+
+```bash
+uv sync --script mcp_server.py
+```
+
+### Claude Code
+
+Run this from this folder:
+
+```bash
+claude mcp add --scope user verbatim -- "$(which uv)" run --offline --quiet --script "$PWD/mcp_server.py"
+```
+
+To check it, run `claude mcp list`. To undo it, run `claude mcp remove --scope user verbatim`.
+
+### Claude Desktop
+
+1. Run `which uv` and `pwd` in this folder, and keep what they print.
+2. In Claude Desktop, open Settings, then Developer, then Edit Config. This shows a file called `claude_desktop_config.json`.
+3. Add `verbatim` to it, as below. Replace `/opt/homebrew/bin/uv` with what `which uv` printed, and `/path/to/verbatim` with what `pwd` printed. If the file already has `mcpServers`, add only the `verbatim` part inside it.
+
+```json
+{
+  "mcpServers": {
+    "verbatim": {
+      "command": "/opt/homebrew/bin/uv",
+      "args": ["run", "--offline", "--quiet", "--script", "/path/to/verbatim/mcp_server.py"]
+    }
+  }
+}
+```
+
+4. Quit Claude Desktop and open it again.
+
+If you move this folder, set it up again with the new path. `live.py` need not be running.
+
+## 6. Write titles (optional)
+
+This gives each Me, Call and Listen session a title that says what it was about, such as "Shed Roof Repair", a few seconds after it ends. It uses the model that comes with macOS. The text stays on your Mac, and it costs nothing.
+
+What you need:
+
+- macOS 26 or later.
+- Apple Intelligence turned on, in System Settings. Not every Mac can run it.
+- Apple's command line tools, version 26 or later. If you have none, run `xcode-select --install`.
+
+Build the helper once:
+
+```bash
+./title_writer/build.sh
+```
+
+It needs no permission from macOS, and it does not need step 3. To check it, run `uv run live.py --check`. If you have only just turned on Apple Intelligence, macOS can take a while to download the model.
+
+To title the sessions you already have, press Ctrl+C where `live.py` runs, then:
+
+```bash
+uv run live.py --titles
+```
+
+It prints each title as it is written.
+
+Without this step, a session's title is its first words, unless you type one or start a line of your notes with `Context:`. The same happens if the model is not ready, does not know your language or will not title a session. Nothing else changes.
 
 ## Model licences
 

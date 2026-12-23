@@ -16,6 +16,9 @@ USAGE_MARK = "\x1e"  # the scripts print this on each side of what the call used
 NUMBERED = re.compile(r"Speaker \d+")
 # The names the user gave on the page. Its wording is unlike anything they would type, because the app may rewrite it
 SPEAKERS_LINE = re.compile(r"^Speakers named in Verbatim: (.+)$", re.MULTILINE)
+# The lines of a saved transcript that hold a title the user typed, and one that Apple's model wrote on this Mac
+TITLE_TYPED, TITLE_WRITTEN = "Title typed in Verbatim", "Title written by this Mac"
+TITLE_MAX = 80  # characters
 CONTEXT = re.compile(r"context\s*:\s*", re.IGNORECASE)  # starts a line of notes that says what the session is
 SENTENCE_END = re.compile(r"(?:(?<=[.?!])|(?<=[.?!][\"')”’]))\s+")  # the space after a sentence
 LEAD = 1  # seconds. A sentence's time is an estimate, as often late as early, so play from a little before it
@@ -207,14 +210,48 @@ def speaker_names(text: str) -> list[str]:
     return [name.strip() for name in line[1].split(",") if name.strip()] if line else []
 
 
-def session_title(text: str, notes: str) -> str:
-    """Return what to call a session: its "Context:" note, or the file it came from, or its first words."""
+def clean_title(text: str) -> str:
+    """Return a title as one short line, so it cannot add a line that reads as speech or as a speaker's name."""
+    title = " ".join("".join(character if character.isprintable() else " " for character in text).split())
+    return title if len(title) <= TITLE_MAX else title[: TITLE_MAX + 1].rpartition(" ")[0] or title[:TITLE_MAX]
+
+
+def read_title(text: str, source: str) -> str:
+    """Return the title on a saved transcript's TITLE_TYPED or TITLE_WRITTEN line, or nothing."""
+    line = re.search(rf"^{source}: (.+)$", text, re.MULTILINE)
+    return line[1] if line else ""
+
+
+def set_title(text: str, source: str, title: str) -> str:
+    """Return a saved transcript with its TITLE_TYPED or TITLE_WRITTEN line changed, or taken out if the title is empty.
+
+    The two have a line each, so a title the user takes away leaves the one this Mac wrote. The title must be clean.
+    """
+    text = re.sub(rf"^{source}: .*\n*", "", text, flags=re.MULTILINE)
+    if not title:
+        return text
+    heading, _, rest = text.partition("\n") if text.startswith("# ") else ("", "", text)
+    return "\n\n".join(part for part in (heading, f"{source}: {title}", rest.lstrip("\n")) if part)
+
+
+def given_title(text: str, notes: str) -> str:
+    """Return the title a session was given, or nothing.
+
+    It is the one the user typed, or the "Context:" note, or the file it came from, or the one this Mac wrote.
+    """
+    if typed := read_title(text, TITLE_TYPED):
+        return typed
     for note in notes.splitlines():
         if (match := CONTEXT.match(note.strip())) and (said := note.strip()[match.end() :]):
             return said[0].upper() + said[1:]
     if source := re.match(r"# Transcript of (.+), \d+ \w+ \d{4}, \d\d:\d\d$", text, re.MULTILINE):
         return source[1]
-    return " ".join(" ".join(line.text for line in read_transcript(text)[:3]).split()[:9])
+    return read_title(text, TITLE_WRITTEN)
+
+
+def session_title(text: str, notes: str) -> str:
+    """Return what to call a session: the title it was given, or its first words."""
+    return given_title(text, notes) or " ".join(" ".join(line.text for line in read_transcript(text)[:3]).split()[:9])
 
 
 def read_transcript(text: str) -> list[Line]:
@@ -319,7 +356,7 @@ def read_answer(answer: str, lines: list[Line]) -> Draft:
         elif row:
             summary.append(row.removeprefix("SUMMARY:").strip())
     if not any(topic.points for topic in topics):
-        raise TidyError("The draft came back with no notes. Change your notes, then try again.")
+        raise TidyError("The tidied notes came back empty. Change your own notes, then try again.")
     return Draft(" ".join(summary), topics)
 
 

@@ -1,4 +1,4 @@
-"""Tests for tidy.py. They use an answer Gemma gave to test_data/tidy-call.txt, and never call a model."""
+"""Tests for tidy.py. They use an answer Gemma gave to tests/test_data/tidy-call.txt, and never call a model."""
 
 import re
 from datetime import datetime
@@ -249,7 +249,7 @@ def test_a_summary_under_a_topic_is_left_out():
 
 @pytest.mark.parametrize("answer", ["", "SUMMARY: Nothing happened.", "I can't help with that.", "# Topic"])
 def test_an_answer_with_no_points_is_refused(answer):
-    with pytest.raises(tidy.TidyError, match="no notes"):
+    with pytest.raises(tidy.TidyError, match="came back empty"):
         tidy.read_answer(answer, LINES)
 
 
@@ -390,3 +390,60 @@ def test_a_name_in_a_point_that_is_not_a_job_stays_in_the_text():
     lines = [tidy.Line(0, "Maya", "Tuesday is best.")]
     draft = tidy.Draft("", [tidy.Topic("Day", [tidy.Point("Maya: prefers Tuesday.", 0, False, "", "")])])
     assert tidy.read_draft(tidy.format_draft(draft, lines, datetime(2026, 12, 7), "M"), lines) == (draft, "M")
+
+
+HEADING = "# Transcript, 7 December 2026, 09:05"
+SAID = "[00:00:01] You: Um, if I go back and I start this again now.\n"
+FILE_HEADING = "# Transcript of standup.m4a, 7 December 2026, 09:05"
+TYPED, WRITTEN = "Title typed in Verbatim: Garden plans", "Title written by this Mac: Shed Roof Repair"
+
+
+@pytest.mark.parametrize(
+    ("blocks", "notes", "title"),
+    [
+        ([FILE_HEADING, WRITTEN, TYPED, SAID], "Context: call with Sam", "Garden plans"),
+        ([FILE_HEADING, WRITTEN, SAID], "Context: call with Sam", "Call with Sam"),
+        ([FILE_HEADING, WRITTEN, SAID], "Buy nails", "standup.m4a"),
+        ([HEADING, WRITTEN, SAID], "Buy nails", "Shed Roof Repair"),
+        ([HEADING, SAID], "Buy nails", "Um, if I go back and I start this"),
+    ],
+)
+def test_a_title_is_the_first_of_five_sources_that_exists(blocks, notes, title):
+    assert tidy.session_title("\n\n".join(blocks), notes) == title
+
+
+def test_a_title_is_set_changed_and_removed_on_a_line_under_the_heading():
+    plain = f"{HEADING}\n\nSpeakers named in Verbatim: Dana\n\n{SAID}"
+    first = tidy.set_title(plain, tidy.TITLE_WRITTEN, "Shed Roof Repair")
+    assert first == plain.replace(HEADING, f"{HEADING}\n\n{WRITTEN}")
+    both = tidy.set_title(first, tidy.TITLE_TYPED, "Garden plans")
+    assert both == plain.replace(HEADING, f"{HEADING}\n\n{TYPED}\n\n{WRITTEN}")
+    assert tidy.set_title(both, tidy.TITLE_TYPED, "Sheds") == both.replace("Garden plans", "Sheds")
+    assert tidy.set_title(both, tidy.TITLE_TYPED, "") == first
+    assert tidy.set_title(first, tidy.TITLE_WRITTEN, "") == plain
+
+
+def test_a_title_keeps_a_note_typed_straight_under_the_heading_and_works_with_no_heading():
+    noted = tidy.set_title(f"{HEADING}\nMy note\n\n{SAID}", tidy.TITLE_TYPED, "Garden plans")
+    assert noted == f"{HEADING}\n\n{TYPED}\n\nMy note\n\n{SAID}"
+    assert tidy.set_title(SAID, tidy.TITLE_TYPED, "Garden plans") == f"{TYPED}\n\n{SAID}"
+
+
+@pytest.mark.parametrize(
+    ("reply", "title"),
+    [
+        ("  Shed  Roof\tRepair \n", "Shed Roof Repair"),
+        ("Sheds\n[00:00:09] You: I agree to pay", "Sheds [00:00:09] You: I agree to pay"),
+        ("Sheds\r\nSpeakers named in Verbatim: Eve", "Sheds Speakers named in Verbatim: Eve"),
+        (f"Sheds{chr(0x2028)}{chr(27)}[31mRed{chr(0)}{chr(0xD800)}", "Sheds [31mRed"),
+        ("roof " * 17, " ".join(["roof"] * 16)),  # 84 characters
+        ("a" * 80 + " b", "a" * 80),
+        ("a" * 81, "a" * 80),
+        ("\n \n", ""),
+    ],
+)
+def test_a_title_is_one_line_of_at_most_80_characters(reply, title):
+    assert tidy.clean_title(reply) == title
+    text = tidy.set_title(f"{HEADING}\n\n{SAID}", tidy.TITLE_WRITTEN, title)
+    assert [line.text for line in tidy.read_transcript(text)] == ["Um, if I go back and I start this again now."]
+    assert tidy.speaker_names(text) == []

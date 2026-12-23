@@ -1,16 +1,20 @@
 # Verbatim
 
-Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then a model you choose can turn both into a tidy draft. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
+Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then a model you choose can turn both into tidied notes. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
 
 - `live.py` transcribes your microphone, a call, or any app's sound as it plays. It can also transcribe a file you pick in the page.
 - `transcribe.py` transcribes a recording from the terminal. It can add times and speaker labels.
 
 Two optional features need a model that you connect. It can be a model on your own Mac, such as one in oMLX, LM Studio or Ollama, or an online one such as Claude. They work only after a session ends, and send text when you press their button, never the audio:
 
-- Tidy up turns your notes and the transcript into a draft. It sends both to the model.
+- Tidy up turns your notes and the transcript into tidied notes. It sends both to the model.
 - The question box answers your questions about a session. It sends the transcript, your notes and any reference files you add.
 
 Verbatim comes with no model for these. Without one, everything else works.
+
+Each session can also get a title that says what it was about, once you set that up. Apple's model writes it on your Mac, so the text stays there.
+
+Claude Desktop and Claude Code can also search your past sessions. This is off until you set it up. It sends the text that Claude looks up to Anthropic, never the audio. See [Search past sessions from Claude](#search-past-sessions-from-claude).
 
 ![The page after a call, in dark mode. A strip of coloured pixels across the top shows who spoke when. Rough notes are on the left. The transcript is in the middle, with a name on each paragraph. The question box and an answer are on the right.](docs/screenshot.png)
 
@@ -41,7 +45,7 @@ The page shows only what you have set up. To see what else there is, run `uv run
 
 Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, or when you open the session again.
 
-Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic. It is also the session's title in the list.
+Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic. It is also the session's title, unless you type another. See [Titles](#titles).
 
 After a session, click a time in the transcript, or anywhere on the strip at the top, to hear it from there. A call plays both sides together. To record another, press "‹ Sessions".
 
@@ -49,7 +53,7 @@ Each session is saved in `transcripts/`, named by date and time:
 
 - the text as a `.md` file
 - any notes as a `-notes.md` file
-- any draft from Tidy up as a `-tidy.md` file
+- any tidied notes as a `-tidy.md` file
 - any answers to your questions, and what each call to the model used, as a `-model.md` file
 - the transcript as it was before "Label speakers", as a `-before-labels.md` file
 - the audio as `.wav` files, about 115 MB an hour for each side
@@ -62,19 +66,50 @@ Git ignores `transcripts/`. Press Ctrl+C in the terminal to quit.
 
 ### Open an earlier session
 
-The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and last draft. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
+The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and tidied notes. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
 
 - The strip on each session shows who spoke when. You are above the line and everyone else is below it. A column's height is the length of the word said then, not how loud it was. A gap is a silence.
-- The title is the `Context:` line in your notes. Without one, it is the name of the file it came from, or the first words said.
+- Sessions are in groups: today, yesterday, then one for each month. Click a group's heading to fold it away or open it. All of them are open again when you reload the page.
+- Each session shows its title, with the date and time beside it. See [Titles](#titles).
 - A session that still records is not in the list, so a second tab cannot open it.
 - The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
+
+### Titles
+
+A few seconds after a Me, Call or Listen session ends, your Mac writes it a title, such as "Shed Roof Repair". It uses the model that comes with macOS, so the text stays on your Mac and it costs nothing. It needs step 6 in [SETUP.md](SETUP.md).
+
+To change a title, open the session, press "Edit title", type a new one and press Enter. Escape, or a click elsewhere, leaves it as it was. You can do this without step 6 too.
+
+The title is the first of these that there is:
+
+1. The title you typed.
+2. The `Context:` line in your notes.
+3. The name of the file, for a recording you picked.
+4. The title your Mac wrote.
+5. The first words said.
+
+- If you empty the title, it goes back to the next one in the list.
+- Your Mac writes no title for a session under 50 words, or for one that already has a title from 1, 2 or 3.
+- It reads the start, middle and end of a long session, not all of it. The title can be vague or wrong.
+- The transcript file holds the title on a line under its heading: "Title typed in Verbatim" or "Title written by this Mac".
+- To title the sessions you already have, press Ctrl+C where `live.py` runs, then run `uv run live.py --titles`. It follows the same rules, and prints each title.
+
+### Delete a session
+
+To delete a session, press "Delete" beside it in the list, or "Delete session" when it is open. To free space but keep the text, open it and press "Delete audio" beside the player. Each asks you first, and moves the files to the Mac's Trash.
+
+- "Delete session" moves every file in `transcripts/` that starts with the session's name. The two logs, `model-usage.csv` and `mcp-usage.csv`, stay as they are.
+- "Delete audio" leaves the transcript, notes, tidied notes and answers. You can no longer play the session or label its speakers. A Me or Listen session no longer shows which it was.
+- The space is free only when you empty the Trash. Until then, you can drag the files back into `transcripts/`, and the session is in the list again.
+- You cannot delete a session while it records, or while "Label speakers", "Tidy up" or an answer is running for it.
+- It needs macOS 15 or later. On an older Mac, delete the files in Finder.
 
 ### Name the speakers
 
 After a session, the names under the strip show who spoke, with each one's share of the words. Click a name, such as "Speaker 2" or "Them", type the real one and press Enter. Escape, or a click elsewhere, leaves it as it was.
 
 - The name changes on every line of the page and of the saved transcript. A line at the top of the file, "Speakers named in Verbatim", lists the names you gave.
-- Tidy up and your questions use the names. A draft you already have does not change.
+- Tidy up and your questions use the names. Tidied notes you already have do not change.
 - You cannot rename "You", or give two people the same name.
 
 ### Record an app
@@ -144,20 +179,31 @@ Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and 
 
 ### Tidy up your notes
 
-After a session, press "Tidy up". The model you connected turns your notes and the transcript into a draft. It needs step 4 in [SETUP.md](SETUP.md). The page says which model is used and where the text goes.
+After a session, press "Tidy up". The model you connected turns your notes and the transcript into tidied notes. They are a draft, so check them. It needs step 4 in [SETUP.md](SETUP.md). The page says which model is used and where the text goes.
 
-How the draft works:
+How tidied notes work:
 
-- It follows the order of your notes, then adds anything else important. With no notes, the model picks the topics.
+- They follow the order of your notes, then add anything else important. With no notes, the model picks the topics.
 - Lines that start with `Context:` are background. They don't become topics.
 - Click the time on a point to hear where it was said. "Check who" means someone else said it. "No source" means the model gave no valid line.
 - Each point links to one sentence. The transcript saves times only for paragraphs, so a sentence's time is an estimate, usually within 2 seconds. It plays from a second early to make up for this.
-- Any model can miss things or get them wrong. Small models do so more in long calls. Check the draft before you share it.
-- The draft has a set layout, which a small model may not follow. If a draft comes back empty or muddled, try another model.
-- The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change. Press "Show draft" to see it again.
+- Any model can miss things or get them wrong. Small models do so more in long calls. Check the tidied notes before you share them.
+- Tidied notes have a set layout, which a small model may not follow. If they come back empty or muddled, try another model.
+- They are saved as `transcripts/NAME-tidy.md`, which says which model wrote them. Tidying again replaces them. Your own notes and the transcript don't change. Press "Show tidied notes" to see them again.
 - If you use Claude and it declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so.
 
 Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
+
+## Search past sessions from Claude
+
+Connect Claude Desktop or Claude Code with step 5 in [SETUP.md](SETUP.md). Then ask in a chat, such as "What did Sam say about the fence?" or "List my calls from last week". Claude searches your saved sessions and reads the parts it needs.
+
+- It can list sessions, search transcripts and notes, read a transcript or part of one, and read your notes and the tidied notes. It cannot change anything.
+- The search matches words, not meaning. Claude can try other words, but if it misses something you know is there, tell it a word that was said.
+- What Claude looks up goes to Anthropic, even if Verbatim uses a model on your Mac.
+- A session that still records is left out until it ends.
+- It is read from `transcripts/` each time, so your changes to the files count at once.
+- What it reads counts towards your Claude plan's limits. `transcripts/mcp-usage.csv` has a row for each time Claude used a tool: the time, the tool, how many results, how many characters were sent, whether some was left out, and how long it took. It never holds words from a search or a session. The tokens used are not known here, because only Claude sees them.
 
 ## Transcribe a recording in the terminal
 
@@ -179,12 +225,12 @@ With `--speakers`, the plain transcript appears first, then the labelled one. On
 
 ## What a model costs
 
-Each draft and each question adds one row to `transcripts/model-usage.csv`. Open it in Numbers or Excel.
+Each Tidy up and each question adds one row to `transcripts/model-usage.csv`. Open it in Numbers or Excel.
 
 A row has the time, the session, the kind of call, the model, the four token counts and the estimated cost in US dollars. It never holds words from your transcript, notes, questions or answers.
 
 - Verbatim knows prices for Claude only. For any other model the cost says "unknown". A model on your own Mac costs nothing to use. For an online one, look at your account with that service.
-- The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `live.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
+- The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `models.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
 - The four kinds of token (input, cache write, cache read and output) have different prices. If a price changes, use the token counts and [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) to work out the cost again.
 - "at least" means the call was cut short, by starting a new session, closing the page or a time limit. Anthropic still bills it, but the output tokens are unknown, so the cost leaves them out.
 - "unknown" for a Claude call means the model has no price in `PRICES`, or the call was stopped before Claude started to reply.

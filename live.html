@@ -62,10 +62,15 @@
   #old { min-height: 0; overflow: auto; padding: 0 0.25rem 1rem; }
   .list-head { display: flex; justify-content: space-between; align-items: baseline; margin: 0.9rem 0.9rem 0.4rem; }
   .when, .files, .small { font-size: 0.85rem; color: var(--quiet); font-variant-numeric: tabular-nums; }
-  #sessions { margin: 0; padding: 0; list-style: none; }
-  #sessions button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.3rem 1rem; width: 100%; padding: 0.85rem 0.9rem 1rem;
-                     border: 0; border-radius: 20px; background: none; color: inherit; text-align: left; font-weight: 400; }
-  #sessions button:hover { background: var(--bar); }
+  #sessions ul { margin: 0; padding: 0; list-style: none; }
+  #sessions summary { padding: 0.6rem 0.9rem; border-radius: 12px; font-weight: 600; cursor: pointer; }
+  #sessions summary:hover { background: var(--bar); }
+  #sessions summary span { margin-left: 0.5rem; color: var(--quiet); font-size: 0.85rem; font-weight: 400; }
+  #sessions li { display: flex; align-items: flex-start; }
+  #sessions .delete { margin: 0.85rem 0.9rem 0; }
+  #sessions .open { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.3rem 1rem; flex: 1; min-width: 0; padding: 0.85rem 0.9rem 1rem;
+                    border: 0; border-radius: 20px; background: none; color: inherit; text-align: left; font-weight: 400; }
+  #sessions .open:hover { background: var(--bar); }
   #sessions b { overflow: hidden; font-size: 1.1rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   #sessions canvas { grid-column: 1 / -1; height: 65px; }
   #sessions-problem { margin: 0 0.9rem; color: var(--quiet); }
@@ -90,8 +95,9 @@
   /* After it, and for an earlier one */
   #head { padding: 0.9rem 1.75rem 0.8rem; border-bottom: 1px solid var(--line); background: var(--bar); }
   .head-row { display: flex; align-items: center; gap: 0.9rem; }
-  #session-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; text-overflow: ellipsis; white-space: nowrap; }
-  #session-when { white-space: nowrap; }
+  #session-title { min-width: 0; margin: 0; overflow: hidden; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; text-overflow: ellipsis; white-space: nowrap; }
+  #title-box { flex: 1; min-width: 0; padding: 0 0.5rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--page); color: inherit; font: inherit; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; }
+  #session-when { margin-left: auto; white-space: nowrap; }
   #strip { margin-top: 0.8rem; }
   #play { flex: none; width: 2.9rem; min-width: 0; padding: 0; height: 2.9rem; }
   #track { position: relative; flex: 1; min-width: 0; }
@@ -102,6 +108,7 @@
   #speed { padding: 0.25rem 0.4rem; font-size: 0.85rem; }
   #voices-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1.5rem; margin-top: 0.4rem; }
   #voices { display: contents; }
+  #delete-session { margin-left: auto; }
   button.voice { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; min-height: 0; padding: 0.15rem 0; border: 0; border-bottom: 1px solid transparent; border-radius: 0;
                  background: none; color: inherit; font-size: 0.95rem; font-weight: 550; }
   button.voice:disabled { opacity: 1; }
@@ -109,6 +116,11 @@
   button.voice:enabled:hover { border-bottom-color: currentColor; }
   .cell { width: 0.65rem; height: 0.65rem; border-radius: 1px; background: var(--who); }
   #voices input { width: 10rem; padding: 0.15rem 0.5rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--page); color: inherit; font: inherit; font-size: 0.95rem; }
+
+  #delete-dialog { max-width: 28rem; padding: 1.5rem; border: 1px solid var(--line); border-radius: 20px; background: var(--bar); color: var(--ink); }
+  #delete-dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+  #delete-dialog p { margin: 0.6rem 0 0; overflow-wrap: break-word; }
+  #delete-dialog div { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.25rem; }
 
   #status-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; margin: 0; padding: 0.6rem 1.75rem; font-size: 0.95rem; color: var(--quiet); }
   #status-row:has(> #status:empty) { display: none; }
@@ -140,7 +152,7 @@
   #question::placeholder { color: var(--unsure); opacity: 1; }
   #ask-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 1.1rem; margin: 0.6rem 0 0.4rem; font-size: 0.9rem; }
   #reference-source { display: flex; align-items: center; gap: 0.3rem; min-width: 0; }
-  #reference-pick { max-width: 12rem; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  #reference-pick { max-width: 12rem; }
   #reference-remove { padding: 0 0.3rem; color: var(--quiet); font-size: 1.25rem; line-height: 1; text-decoration: none; }
   #sent { font-size: 0.85rem; color: var(--quiet); }
   #sent summary { cursor: pointer; }
@@ -190,6 +202,8 @@
   button.running { border-color: var(--rec); background: var(--rec); color: var(--on-rec); }
   button.small { min-width: 0; padding: 0.45rem 0.95rem; border-color: var(--line); background: none; color: var(--ink); font-size: 1rem; font-weight: 500; }
   button.small:enabled:hover { border-color: var(--quiet); }
+  button.mini, #reference-pick { min-width: 0; min-height: 0; padding: 0.08rem 0.65rem; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--ink); font-size: 0.9rem; font-weight: 500; }
+  button.mini:enabled:hover, #reference-pick:hover { border-color: var(--quiet); }
   button.plain { min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: inherit;
                  text-decoration: underline; text-underline-offset: 3px; }
   button.time { min-width: 0; min-height: 0; padding: 0.1rem 0.45rem; border-color: var(--line); border-radius: 6px; background: none;
@@ -209,7 +223,7 @@
     #start { display: block; }
     #new { max-height: none; margin-bottom: 1.5rem; }
     .head-row, #band { flex-wrap: wrap; }
-    #session-title { flex-basis: 12rem; }
+    #session-title, #title-box { flex: 1 1 12rem; }
     #track, #levels { flex-basis: 16rem; }
     #panes { flex-direction: column; }
     :where(#panes) > section { min-height: 12rem; padding: 1.25rem; }
@@ -237,10 +251,11 @@
   <div class="head-row">
     <button id="to-sessions" class="small">‹ Sessions</button>
     <h2 id="session-title" tabindex="-1"></h2>
+    <button class="mini" id="edit-title" hidden>Edit title</button>
     <span id="session-when" class="when"></span>
-    <button id="show-draft" class="small" hidden>Show draft</button>
+    <button id="show-draft" class="small" hidden>Show tidied notes</button>
     <button id="copy-transcript" class="small" hidden>Copy transcript</button>
-    <button id="copy" class="small" hidden>Copy notes</button>
+    <button id="copy" class="small" hidden>Copy tidied notes</button>
     <button id="back" class="small" hidden>Back to my notes</button>
     <button id="tidy" hidden>Tidy up</button>
   </div>
@@ -251,10 +266,17 @@
     <select id="speed" aria-label="Speed">
       <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
     </select>
+    <button class="mini" id="delete-audio" hidden>Delete audio</button>
   </div>
-  <div id="voices-row"><div id="voices"></div><button class="plain" id="label" hidden>Label speakers</button></div>
+  <div id="voices-row"><div id="voices"></div><button class="mini" id="label" hidden>Label speakers</button><button class="mini" id="delete-session">Delete session</button></div>
 </header>
-<p id="status-row"><span id="status" role="status"></span><button class="plain" id="reveal" hidden>Show in Finder</button></p>
+<dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-which delete-note">
+  <h2 id="delete-title"></h2>
+  <p id="delete-which"></p>
+  <p id="delete-note"></p>
+  <div><button class="small" id="delete-cancel" autofocus>Cancel</button><button id="delete-yes"></button></div>
+</dialog>
+<p id="status-row"><span id="status" role="status"></span><button class="mini" id="reveal" hidden>Show in Finder</button></p>
 <main>
   <div id="start">
     <section id="new" aria-labelledby="new-title">
@@ -284,7 +306,7 @@
     <section id="old" aria-labelledby="old-title">
       <div class="list-head" hidden><h2 id="old-title" tabindex="-1">Earlier sessions</h2><span class="when" id="session-count"></span></div>
       <p id="sessions-problem" role="status"></p>
-      <ul id="sessions"></ul>
+      <div id="sessions"></div>
     </section>
   </div>
   <div id="panes" hidden>
@@ -299,14 +321,14 @@
     <section id="draft-pane" aria-labelledby="draft-title" hidden>
       <div id="draft">
         <h1 id="draft-title"></h1>
-        <p>This is a draft. <span id="draft-writer"></span> wrote it and can make mistakes. Click a time to hear where a point came from.</p>
+        <p>These are your tidied notes. <span id="draft-writer"></span> wrote them and can make mistakes. Click a time to hear where a point came from.</p>
         <p id="summary"></p>
         <div id="topics"></div>
-        <button class="plain" id="show-transcript">Show the transcript</button>
+        <button class="mini" id="show-transcript">Show the transcript</button>
       </div>
     </section>
     <section id="transcript-pane" aria-label="Transcript">
-      <div class="pane-head"><span></span><button class="plain" id="hide-transcript" hidden>Close</button></div>
+      <div class="pane-head"><span></span><button class="mini" id="hide-transcript" hidden>Close</button></div>
       <div id="transcript"></div>
     </section>
     <section id="questions-pane" aria-labelledby="questions-title">
@@ -721,7 +743,8 @@ async function saveNotes() {
     while (notesUnsaved()) {
       const text = $("notes").value;
       const response = await fetch(`/notes?name=${notesName}`, {method: "PUT", body: text, signal: AbortSignal.timeout(5000)});
-      if (!response.ok) throw new Error(response.statusText);
+      if (response.status === 410) setStatus(await response.text());  // the session was deleted, such as in another tab
+      else if (!response.ok) throw new Error(response.statusText);
       savedNotes = text;
     }
     $("notes-status").textContent = "";
@@ -737,8 +760,11 @@ async function saveNotes() {
 function openNotes(name) {
   notesName = name;
   canLabel = opened = false;
+  $("delete-audio").hidden = true;
+  $("delete-session").hidden = false;
   draft = null;
   $("session-title").textContent = "";
+  $("edit-title").hidden = true;  // until its transcript is known to be saved
   $("session-when").textContent = describeSession(kind, name);
   showNotes(false);
   $("notes").value = savedNotes = $("question").value = "";
@@ -824,11 +850,11 @@ async function showSavedDraft() {
   try {
     const saved = await readSession(name);
     if (name !== notesName || $("panes").hidden) return;
-    if (!saved.draft) return setStatus(`Could not read the draft. It is in ${draft.saved}`);
+    if (!saved.draft) return setStatus(`Could not read your tidied notes. They are in ${draft.saved}`);
     draft = saved.draft;
     showDraft();
   } catch {
-    setStatus("Could not show the draft, because live.py did not reply. Check it is running in the terminal, then press Show draft again.");
+    setStatus("Could not show your tidied notes, because live.py did not reply. Check it is running in the terminal, then press Show tidied notes again.");
   }
 }
 
@@ -886,7 +912,7 @@ async function copyDraft() {
     await navigator.clipboard.writeText(draft.markdown);
     setStatus("Copied");
   } catch {
-    setStatus(`Could not copy. The draft is in ${draft.saved}`);
+    setStatus(`Could not copy. Your tidied notes are in ${draft.saved}`);
   }
 }
 
@@ -905,6 +931,7 @@ async function copyTranscript() {
 // ---- Player ----
 // Plays a finished session from any time. A call has two tracks that share the session clock, so both play together.
 const TRACKS = {me: ["you"], call: ["you", "them"], listen: ["them"], file: ["file"]};
+const NO_AUDIO = "The audio for this session is missing from the transcripts folder, so it cannot be played.";
 let player = null;
 
 function openPlayer(name, mode) {
@@ -923,10 +950,11 @@ function openPlayer(name, mode) {
     audio.onerror = () => {
       if (player?.audios !== audios) return;
       closePlayer();
-      setStatus("The audio for this session is missing from the transcripts folder, so it cannot be played.");
+      setStatus(NO_AUDIO);
     };
   }
   for (const button of document.querySelectorAll("button.at")) button.disabled = false;
+  $("delete-audio").hidden = false;  // it stays if the browser cannot play the audio
   showPlayer();
   drawTrack();
 }
@@ -1011,6 +1039,25 @@ function showPosition() {
 // ---- Earlier sessions ----
 // The start page lists them. live.py reads them from the transcripts folder each time, so a file the user edits shows as it is.
 let listed = [], opened = false;  // whether the session on the page is an earlier one
+let listedOn = "";  // the day the list was drawn, because "Today" is another day tomorrow
+const folded = new Set();  // the date groups the user folded, kept until the page reloads
+
+function dateGroup(name) {
+  const [year, month, day] = name.split("-"), then = new Date(year, month - 1, day), now = new Date();
+  const ago = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - then) / 86400000);  // rounded, as a day can have 23 hours
+  return ["Today", "Yesterday"][Math.max(0, ago)] ?? then.toLocaleString("en-GB", {month: "long", year: "numeric"});
+}
+
+function groupElement(label, items) {
+  const summary = make("summary", "", label, make("span", "", String(items.length))), group = make("details", "", summary, make("ul", "", ...items));
+  group.open = !folded.has(label);
+  group.ontoggle = () => {
+    if (!group.open) return folded.add(label);
+    folded.delete(label);
+    drawSessions();  // a strip cannot be drawn while it is hidden
+  };
+  return group;
+}
 
 const describeWhen = name => {
   const [year, month, day, time] = name.split("-"), date = new Date(year, month - 1, day, time.slice(0, 2), time.slice(2, 4));
@@ -1062,13 +1109,21 @@ async function loadSessions() {
     return;
   }
   $("sessions-problem").textContent = "";
-  if (JSON.stringify(found) !== JSON.stringify(listed)) {  // so a list that is the same keeps its place
+  const today = new Date().toDateString();
+  if (JSON.stringify(found) !== JSON.stringify(listed) || today !== listedOn) {  // so a list that is the same keeps its place
     listed = found;
-    $("sessions").replaceChildren(...listed.map(({name, kind, title}) => {
-      const button = make("button", "", make("b", "", title), make("span", "when", describeSession(kind, name)), make("canvas", ""));
+    listedOn = today;
+    const groups = new Map();
+    for (const {name, kind, title} of listed) {
+      const button = make("button", "open", make("b", "", title), make("span", "when", describeSession(kind, name)), make("canvas", ""));
       button.onclick = () => openSession(name);
-      return make("li", "", button);
-    }));
+      const remove = make("button", "mini delete", "Delete");
+      remove.setAttribute("aria-label", `Delete session, ${title}, ${describeWhen(name)}`);
+      remove.onclick = () => askDelete("session", name, title);
+      const label = dateGroup(name);
+      groups.set(label, [...(groups.get(label) ?? []), make("li", "", button, remove)]);
+    }
+    $("sessions").replaceChildren(...[...groups].map(([label, items]) => groupElement(label, items)));
     $("session-count").textContent = `${listed.length} saved on this Mac`;
     $("old-title").parentElement.hidden = !listed.length;
   }
@@ -1089,10 +1144,53 @@ async function readSession(name) {
 // The title of a session that has just ended comes from its files, as it does in the list
 async function showTitleOf(name) {
   if (!name) return;
+  $("edit-title").hidden = false;
   try {
     const {title} = await readSession(name);
     if (name === notesName) $("session-title").textContent = title;
+    // This Mac may be writing a better one. live.py replies when it is done, and gives up after 30 seconds
+    const response = await fetch(`/title?name=${name}`, {method: "POST", signal: AbortSignal.timeout(TITLE_WAIT)});
+    if (!response.ok) return;
+    const written = await response.json();
+    if (name === notesName) $("session-title").textContent = written;
+    if (!$("start").hidden) loadSessions();  // the user has gone back to the list
   } catch {}  // the date still says which session it is
+}
+
+const TITLE_WAIT = 40000;  // ms
+
+function editTitle() {
+  const heading = $("session-title");
+  const box = typeOver($("edit-title"), heading.textContent, title => {
+    if (title !== heading.textContent) saveTitle(title);
+  }, box => {
+    heading.before(box);
+    heading.hidden = true;  // not taken out, because a title written by this Mac can arrive meanwhile
+  }, box => {
+    box.remove();
+    heading.hidden = false;
+  });
+  box.id = "title-box";
+  box.maxLength = 80;  // as live.py allows
+  box.setAttribute("aria-label", "Title");
+  box.select();
+}
+
+// An empty title goes back to the one the session would have had, which live.py sends
+let titleProblem = "";  // the last one shown, so a later save takes it away and leaves any other message
+
+async function saveTitle(title) {
+  const name = notesName;
+  try {
+    const response = await fetch(`/title?name=${name}`, {method: "PUT", body: title, signal: AbortSignal.timeout(5000)});
+    const reply = response.ok ? await response.json() : await response.text();
+    if (name !== notesName) return;  // another session has been opened
+    if (!response.ok) return setStatus(titleProblem = reply);
+    $("session-title").textContent = reply;
+    if ($("status").textContent === titleProblem) setStatus("");
+  } catch {
+    setStatus(titleProblem = "Could not save the title, because live.py did not reply. Check it is running in the terminal, then try again.");
+  }
 }
 
 async function openSession(name) {
@@ -1108,20 +1206,78 @@ async function openSession(name) {
     draft = saved.draft;
     $("notes").value = savedNotes = saved.notes;
     $("session-title").textContent = saved.title;
+    $("edit-title").hidden = false;
     $("session-title").focus();
     showParagraphs(saved.paragraphs);
     $("transcript-pane").scrollTop = 0;
-    canLabel = kind === "call" || kind === "listen";
+    canLabel = saved.audio && (kind === "call" || kind === "listen");
     showNotes(true);
     for (const {when, asked, said, files} of [...saved.answers].reverse()) addItem(asked, when)({said, files});
-    if (TRACKS[kind]) openPlayer(name, kind);
-    setStatus("");
+    if (saved.audio) openPlayer(name, kind);
+    setStatus(saved.audio ? "" : NO_AUDIO);
   } catch (error) {
     // A reply from live.py says what to do. Anything else means it did not reply
     const replied = error.message.startsWith("transcripts/");
     setStatus(replied ? error.message : "Could not open the session, because live.py did not reply. Check it is running in the terminal, then try again.");
   }
   setBusy(false);
+}
+
+// ---- Delete ----
+// Deletes a whole session, or only its audio, after a question. live.py moves the files to the Trash.
+const DELETE_WAIT = 30000;  // ms
+const DELETES = {
+  session: {title: "Delete this session?", note: "Its transcript, notes, tidied notes, answers and audio go to the Trash.",
+            done: "The session is in the Trash. To free the space, empty the Trash."},
+  audio: {title: "Delete the audio of this session?", note: "The audio goes to the Trash. Playback and Label speakers will no longer work for this session. The text stays.",
+          done: "The audio is in the Trash. To free the space, empty the Trash. The text is still here."},
+};
+
+function askDelete(what, name, title) {
+  $("delete-title").textContent = DELETES[what].title;
+  $("delete-which").textContent = [title, describeWhen(name)].filter(Boolean).join(", ");
+  $("delete-note").textContent = DELETES[what].note;
+  $("delete-yes").textContent = `Delete ${what}`;
+  $("delete-yes").onclick = () => deleteFiles(what, name);
+  $("delete-dialog").showModal();
+}
+
+async function deleteFiles(what, name) {
+  $("delete-dialog").close();
+  const pressed = document.activeElement;  // closing the question puts the focus back on the button that asked it
+  setBusy(true, "Deleting");
+  let problem = "";
+  try {
+    if (what === "session") {
+      while (saving) await new Promise(done => setTimeout(done, 50));  // notes on their way would bring a file back
+      clearTimeout(retry);
+    }
+    const response = await fetch(`/delete?${new URLSearchParams({name, what})}`, {method: "POST", signal: AbortSignal.timeout(DELETE_WAIT)});
+    if (!response.ok) problem = await response.text();
+  } catch {
+    problem = "Could not check that it was deleted, because live.py did not reply. Check it is running in the terminal, then try again.";
+  }
+  setBusy(false);
+  if (problem) {
+    setStatus(problem);
+    pressed.focus();
+    $("status").scrollIntoView({block: "nearest"});  // a long list can push it above the window
+    return saveNotes();  // any that were not saved
+  }
+  if (what === "audio") {
+    closePlayer();
+    canLabel = false;
+    $("label").hidden = $("delete-audio").hidden = true;
+    $("session-title").focus();
+  } else if ($("start").hidden) {
+    savedNotes = $("notes").value;  // there is nothing left to save them with
+    $("notes-status").textContent = "";
+    toSessions();
+  } else {
+    $("old-title").focus();
+    loadSessions();
+  }
+  setStatus(DELETES[what].done);
 }
 
 // ---- Names ----
@@ -1147,31 +1303,40 @@ function showVoices() {
 }
 
 function askName(old, button) {
-  const box = make("input", "");
-  box.value = /^(Them|Speaker \d+)$/.test(old) ? "" : old;
+  const box = typeOver(button, /^(Them|Speaker \d+)$/.test(old) ? "" : old, name => {
+    if (name && name !== old) nameSpeaker(old, name);
+  }, box => button.replaceWith(box), box => {
+    box.replaceWith(button);
+    if (namesWaiting) showVoices();
+  });
   box.placeholder = `Name ${old}`;
   box.maxLength = 40;  // as live.py allows
   box.setAttribute("aria-label", `Name ${old}`);
-  // Only Enter saves, so a half-typed name is never put on every line
+}
+
+// Opens a text box until Enter, Escape or a click elsewhere, and returns it. The button gets the focus back.
+// Put places the box, and restore takes it away. Only Enter saves, so half-typed words are never kept
+function typeOver(button, value, save, put, restore) {
+  const box = make("input", "");
+  box.value = value;
   let open = true;
   const close = () => {
     if (!open) return;  // taking the box away also makes it lose focus
     open = false;
-    box.replaceWith(button);
-    if (namesWaiting) showVoices();
+    restore(box);
   };
   box.onkeydown = event => {
     if (event.key === "Escape") { close(); button.focus(); }
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();  // or the button, which gets the focus back, would be pressed too
-    const name = box.value.trim();
     close();
     button.focus();
-    if (name && name !== old) nameSpeaker(old, name);
+    save(box.value.trim());
   };
   box.onblur = close;
-  button.replaceWith(box);
+  put(box);
   box.focus();
+  return box;
 }
 
 async function nameSpeaker(old, name) {
@@ -1240,7 +1405,7 @@ async function transcribeFile() {
       $("transcript-pane").scrollTop = 0;
       showNotes(Boolean(result.saved));
       openPlayer(result.name, "file");
-      showTitleOf(result.name);
+      showTitleOf(result.saved ? result.name : "");
       if (result.saved) setStatus(`Saved to ${result.saved}`, "transcript");
       else setStatus("No speech heard. The file is in the transcripts folder.");
     } else setStatus(await response.text());
@@ -1299,8 +1464,9 @@ const MUTED = inSafariTab
 
 // Starting and tidying each hold every control, so they can't overlap. The tab title names the job, if one is given
 function setBusy(busy, doing = "") {
-  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = $("to-sessions").disabled = $("show-draft").disabled = busy;
+  $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = $("to-sessions").disabled = $("show-draft").disabled = $("delete-session").disabled = $("delete-audio").disabled = busy;
   $("voices").inert = $("sessions").inert = busy;
+  $("edit-title").disabled = doing === "Deleting";  // a title can be typed while the others run
   job = doing;
   showTitle();
   showModel();
@@ -1361,6 +1527,7 @@ async function start() {
     closePlayer();
     clearItems();
     kind = mode;
+    $("delete-session").hidden = $("delete-audio").hidden = $("edit-title").hidden = true;  // until live.py names this session, they would change the last one
     showView("live");
     showParagraphs([]);
     $("mic-meter").hidden = mode === "listen";
@@ -1497,7 +1664,7 @@ addEventListener("keydown", event => {
   const button = $(SHORTCUTS[letter.toLowerCase()]);
   if (!button || !event.ctrlKey || !event.shiftKey || event.metaKey || event.altKey) return;
   event.preventDefault();
-  if (!event.repeat && button.checkVisibility()) button.click();
+  if (!event.repeat && button.checkVisibility() && !$("delete-dialog").open) button.click();
 });
 $("reveal").onclick = showInFinder;
 $("copy-transcript").onclick = copyTranscript;
@@ -1540,11 +1707,15 @@ addEventListener("drop", event => {
   showFile();
   showMode();
 });
+$("delete-session").onclick = () => askDelete("session", notesName, $("session-title").textContent);
+$("delete-audio").onclick = () => askDelete("audio", notesName, $("session-title").textContent);
+$("delete-cancel").onclick = () => $("delete-dialog").close();
 $("notes").oninput = saveNotes;
 $("tidy").onclick = tidyUp;
 $("fold-notes").onclick = () => fold("notes-pane");
 $("fold-questions").onclick = () => fold("questions-pane");
 $("copy").onclick = copyDraft;
+$("edit-title").onclick = editTitle;
 $("label").onclick = labelSpeakers;
 $("back").onclick = () => showNotes(true);
 $("show-draft").onclick = showSavedDraft;
