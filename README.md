@@ -1,6 +1,6 @@
 # Verbatim
 
-Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then a model you choose can turn both into a tidy draft. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
+Verbatim is a notetaker that runs on your Mac. It writes down a call, a recording or your own voice, beside the rough notes you type. Then a model you choose can turn both into tidied notes. It uses [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), an open speech model. The audio never leaves your Mac.
 
 - `live.py` transcribes your microphone, a call, or any app's sound as it plays. It can also transcribe a file you pick in the page.
 - `transcribe.py` transcribes a recording from the terminal. It can add times and speaker labels.
