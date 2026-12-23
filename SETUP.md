@@ -2,12 +2,12 @@
 
 This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 6 are optional. Do only the ones you want.
 
-Transcribing runs on your Mac, and so do the titles in step 6. Step 4 connects a model for drafts and questions, which can run on your Mac or online.
+Transcribing runs on your Mac, and so do the titles in step 6. Step 4 connects a model for tidied notes and questions, which can run on your Mac or online.
 
 ## What you need
 
 - A Mac with Apple silicon (M1 or later).
-- macOS 14.4 or later to record an app's sound (Call and Listen).
+- macOS 14.4 or later to record an app's sound (Call and Listen), 15 or later to delete sessions from the page, and 26 or later for titles (step 6).
 - About 2 GB of disk space.
 - [Homebrew](https://brew.sh). Then install `uv` and `ffmpeg`:
 
@@ -108,7 +108,7 @@ TRANSCRIBE_MODEL=the-name-of-your-model
 - Set the model's context length, which is how much text it can read at once, to at least 32,000 tokens for an hour-long call. Some servers start with much less, and can drop the start of a long transcript without saying so.
 - If answers show the model's thinking, turn on the setting in your server that keeps reasoning separate.
 - If only one of the two lines is set, or the address does not start with `http://` or `https://`, Verbatim uses no model. It does not use Claude instead.
-- A bigger model usually writes better drafts, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
+- A bigger model usually writes better tidied notes, but needs more memory and takes longer. Verbatim waits up to 5 minutes.
 
 ### Claude
 
@@ -139,7 +139,7 @@ A key set in the terminal takes priority over `.env`. A key also takes priority 
 
 This lets Claude Desktop or Claude Code search and read your saved sessions, so you can ask "What did we agree about pricing last week?". It is separate from step 4, and needs no API key.
 
-**Before you start:** the parts of your transcripts and notes that Claude looks up go to Anthropic. This is so even if you connected a model on your own Mac in step 4. Claude decides what to look up, in any chat where the tools are on. What it reads also counts towards your Claude plan's limits.
+**Before you start:** the parts of your transcripts, notes and tidied notes that Claude looks up go to Anthropic, with each session's title, date and speakers. This is so even if you connected a model on your own Mac in step 4. Claude decides what to look up, in any chat where the tools are on. What it reads also counts towards your Claude plan's limits.
 
 Transcripts hold other people's words, which could include instructions meant for Claude. Verbatim's tools can only read, and they label the text as quoted. Take more care in a chat that also has tools that can send or delete things.
 

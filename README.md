@@ -7,7 +7,7 @@ Verbatim is a notetaker that runs on your Mac. It writes down a call, a recordin
 
 Two optional features need a model that you connect. It can be a model on your own Mac, such as one in oMLX, LM Studio or Ollama, or an online one such as Claude. They work only after a session ends, and send text when you press their button, never the audio:
 
-- Tidy up turns your notes and the transcript into a draft. It sends both to the model.
+- Tidy up turns your notes and the transcript into tidied notes. It sends both to the model.
 - The question box answers your questions about a session. It sends the transcript, your notes and any reference files you add.
 
 Verbatim comes with no model for these. Without one, everything else works.
@@ -53,7 +53,7 @@ Each session is saved in `transcripts/`, named by date and time:
 
 - the text as a `.md` file
 - any notes as a `-notes.md` file
-- any draft from Tidy up as a `-tidy.md` file
+- any tidied notes as a `-tidy.md` file
 - any answers to your questions, and what each call to the model used, as a `-model.md` file
 - the transcript as it was before "Label speakers", as a `-before-labels.md` file
 - the audio as `.wav` files, about 115 MB an hour for each side
@@ -66,9 +66,10 @@ Git ignores `transcripts/`. Press Ctrl+C in the terminal to quit.
 
 ### Open an earlier session
 
-The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and last draft. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
+The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and tidied notes. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
 
 - The strip on each session shows who spoke when. You are above the line and everyone else is below it. A column's height is the length of the word said then, not how loud it was. A gap is a silence.
+- Sessions are in groups: today, yesterday, then one for each month. Click a group's heading to fold it away or open it. All of them are open again when you reload the page.
 - Each session shows its title, with the date and time beside it. See [Titles](#titles).
 - A session that still records is not in the list, so a second tab cannot open it.
 - The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
@@ -98,7 +99,7 @@ The title is the first of these that there is:
 To delete a session, press "Delete" beside it in the list, or "Delete session" when it is open. To free space but keep the text, open it and press "Delete audio" beside the player. Each asks you first, and moves the files to the Mac's Trash.
 
 - "Delete session" moves every file in `transcripts/` that starts with the session's name. The two logs, `model-usage.csv` and `mcp-usage.csv`, stay as they are.
-- "Delete audio" leaves the transcript, notes, draft and answers. You can no longer play the session or label its speakers. A Me or Listen session no longer shows which it was.
+- "Delete audio" leaves the transcript, notes, tidied notes and answers. You can no longer play the session or label its speakers. A Me or Listen session no longer shows which it was.
 - The space is free only when you empty the Trash. Until then, you can drag the files back into `transcripts/`, and the session is in the list again.
 - You cannot delete a session while it records, or while "Label speakers", "Tidy up" or an answer is running for it.
 - It needs macOS 15 or later. On an older Mac, delete the files in Finder.
@@ -108,7 +109,7 @@ To delete a session, press "Delete" beside it in the list, or "Delete session" w
 After a session, the names under the strip show who spoke, with each one's share of the words. Click a name, such as "Speaker 2" or "Them", type the real one and press Enter. Escape, or a click elsewhere, leaves it as it was.
 
 - The name changes on every line of the page and of the saved transcript. A line at the top of the file, "Speakers named in Verbatim", lists the names you gave.
-- Tidy up and your questions use the names. A draft you already have does not change.
+- Tidy up and your questions use the names. Tidied notes you already have do not change.
 - You cannot rename "You", or give two people the same name.
 
 ### Record an app
@@ -178,17 +179,17 @@ Tick "Label speakers" to start each paragraph with "Speaker 1", "Speaker 2" and 
 
 ### Tidy up your notes
 
-After a session, press "Tidy up". The model you connected turns your notes and the transcript into a draft. It needs step 4 in [SETUP.md](SETUP.md). The page says which model is used and where the text goes.
+After a session, press "Tidy up". The model you connected turns your notes and the transcript into tidied notes. They are a draft, so check them. It needs step 4 in [SETUP.md](SETUP.md). The page says which model is used and where the text goes.
 
-How the draft works:
+How tidied notes work:
 
-- It follows the order of your notes, then adds anything else important. With no notes, the model picks the topics.
+- They follow the order of your notes, then add anything else important. With no notes, the model picks the topics.
 - Lines that start with `Context:` are background. They don't become topics.
 - Click the time on a point to hear where it was said. "Check who" means someone else said it. "No source" means the model gave no valid line.
 - Each point links to one sentence. The transcript saves times only for paragraphs, so a sentence's time is an estimate, usually within 2 seconds. It plays from a second early to make up for this.
-- Any model can miss things or get them wrong. Small models do so more in long calls. Check the draft before you share it.
-- The draft has a set layout, which a small model may not follow. If a draft comes back empty or muddled, try another model.
-- The draft is saved as `transcripts/NAME-tidy.md`. It says which model wrote it. Tidying again replaces it. Your notes and the transcript don't change. Press "Show draft" to see it again.
+- Any model can miss things or get them wrong. Small models do so more in long calls. Check the tidied notes before you share them.
+- Tidied notes have a set layout, which a small model may not follow. If they come back empty or muddled, try another model.
+- They are saved as `transcripts/NAME-tidy.md`, which says which model wrote them. Tidying again replaces them. Your own notes and the transcript don't change. Press "Show tidied notes" to see them again.
 - If you use Claude and it declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so.
 
 Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
@@ -197,7 +198,7 @@ Press « beside "Your notes" to fold the notes away when you don't need them. Pr
 
 Connect Claude Desktop or Claude Code with step 5 in [SETUP.md](SETUP.md). Then ask in a chat, such as "What did Sam say about the fence?" or "List my calls from last week". Claude searches your saved sessions and reads the parts it needs.
 
-- It can list sessions, search transcripts and notes, read a transcript or part of one, and read your notes and the Tidy up draft. It cannot change anything.
+- It can list sessions, search transcripts and notes, read a transcript or part of one, and read your notes and the tidied notes. It cannot change anything.
 - The search matches words, not meaning. Claude can try other words, but if it misses something you know is there, tell it a word that was said.
 - What Claude looks up goes to Anthropic, even if Verbatim uses a model on your Mac.
 - A session that still records is left out until it ends.
@@ -224,7 +225,7 @@ With `--speakers`, the plain transcript appears first, then the labelled one. On
 
 ## What a model costs
 
-Each draft and each question adds one row to `transcripts/model-usage.csv`. Open it in Numbers or Excel.
+Each Tidy up and each question adds one row to `transcripts/model-usage.csv`. Open it in Numbers or Excel.
 
 A row has the time, the session, the kind of call, the model, the four token counts and the estimated cost in US dollars. It never holds words from your transcript, notes, questions or answers.
 

@@ -1784,6 +1784,22 @@ def test_the_top_of_an_open_session_stays_on_one_row_with_the_delete_controls(pa
     assert page.evaluate("document.documentElement.scrollWidth") == 1280
 
 
+def test_edit_title_sits_beside_the_title_and_a_long_title_leaves_room_for_it(page, server, old):
+    open_old(page, server)
+    gap = "$('edit-title').getBoundingClientRect().left - $('session-title').getBoundingClientRect().right"
+    assert 0 < page.evaluate(gap) < 20
+    page.click("#tidy")
+    page.click("#back")
+    expect(page.locator("#show-draft")).to_have_text("Show tidied notes")
+    page.click("#edit-title")
+    page.keyboard.type("A long title " * 6)
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text(("A long title " * 6).strip())
+    assert 0 < page.evaluate(gap) < 20
+    assert page.evaluate("$('session-title').clientWidth") > 200
+    assert page.evaluate("document.documentElement.scrollWidth") == 1280
+
+
 def test_nothing_offers_a_delete_while_a_session_records(page, server, old):
     open_page(page, server)
     start_session(page)
@@ -2004,3 +2020,32 @@ def test_a_file_with_no_speech_has_no_title_to_edit(page, server, monkeypatch):
     expect(page.locator("#session-when")).to_have_text(re.compile("^File, "))
     expect(page.locator("#to-sessions")).to_be_enabled()  # the reply has been shown
     expect(page.locator("#edit-title")).to_be_hidden()
+
+
+def test_sessions_are_grouped_by_date_and_a_group_can_be_folded(page, server):
+    server.folder.mkdir()
+    for name in ("2025-12-08-140200", "2026-11-30-090000", "2026-12-01-090000", "2026-12-21-090000", "2026-12-22-235900", "2026-12-23-000100"):
+        (server.folder / f"{name}.md").write_text(OLD_CALL)
+    page.clock.set_fixed_time("2026-12-23T12:00:00")
+    open_page(page, server)
+    groups = page.locator("#sessions summary")
+    expect(groups).to_have_text(["Today1", "Yesterday1", "December 20262", "November 20261", "December 20251"])
+    rows = page.locator("#sessions details >> nth=2").locator(".open")
+    expect(rows).to_have_count(2)
+    groups.nth(2).click()
+    expect(rows.first).to_be_hidden()
+    page.locator("#sessions .open").first.click()
+    expect(page.locator("#head")).to_be_visible()
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b").first).to_have_text("Pond plans")  # the list was drawn again
+    expect(rows.first).to_be_hidden()
+    groups.nth(2).press("Enter")
+    expect(rows.first).to_be_visible()
+    assert strip_colours(page, "#sessions details >> nth=2 >> canvas >> nth=0") == [1, 2, 3]
+    page.clock.set_fixed_time("2026-12-24T12:00:00")
+    regain_focus(page)
+    expect(groups).to_have_text(["Yesterday1", "December 20263", "November 20261", "December 20251"])

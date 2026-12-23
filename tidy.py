@@ -356,7 +356,7 @@ def read_answer(answer: str, lines: list[Line]) -> Draft:
         elif row:
             summary.append(row.removeprefix("SUMMARY:").strip())
     if not any(topic.points for topic in topics):
-        raise TidyError("The draft came back with no notes. Change your notes, then try again.")
+        raise TidyError("The tidied notes came back empty. Change your own notes, then try again.")
     return Draft(" ".join(summary), topics)
 
 

@@ -249,7 +249,7 @@ def test_a_summary_under_a_topic_is_left_out():
 
 @pytest.mark.parametrize("answer", ["", "SUMMARY: Nothing happened.", "I can't help with that.", "# Topic"])
 def test_an_answer_with_no_points_is_refused(answer):
-    with pytest.raises(tidy.TidyError, match="no notes"):
+    with pytest.raises(tidy.TidyError, match="came back empty"):
         tidy.read_answer(answer, LINES)
 
 
