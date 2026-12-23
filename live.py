@@ -60,6 +60,7 @@ from models import (
     run_answer,
     run_tidy,
 )
+from sessions import FILE_TYPES, NAME_PATTERN, RECORDING, audio_path, session_kind
 
 TRANSCRIPT_MODE = "verbatim"
 PORT = 8778
@@ -68,10 +69,8 @@ HERE = Path(__file__).parent
 MODES = {"me", "call", "listen"}  # your microphone, your microphone and an app, an app only
 MAX_GAP = 0.5  # seconds a stream can fall behind before the gap is filled with silence
 FILE_TIMEOUT = 1800  # seconds. A 16-minute recording takes about 25 with speakers
-FILE_TYPES = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".wav": "audio/wav"}  # what the page can send, and its audio type
 TRACKS = {"you", "them", "file"}  # the microphone, the app, an uploaded file
 NAME_MAX = 40  # characters in a speaker's name
-NAME_PATTERN = r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}"
 SAVED = {"transcript": "", "tidy": "-tidy"}  # the files the page can show in Finder, and how each one's name ends
 
 USAGE_HEADER = (
@@ -312,16 +311,6 @@ def name_speaker(text: str, old: str, new: str) -> str:
     return f"{text[:at]}{line}\n\n{text[at:]}"
 
 
-def session_kind(folder: Path, name: str, text: str) -> str:
-    """Say how a session was recorded, from its audio files, or from its transcript if they have gone."""
-    if audio_path(folder, name, "file") or text.startswith("# Transcript of "):
-        return "file"
-    you, them = (audio_path(folder, name, track) is not None for track in ("you", "them"))
-    if you or them:
-        return "call" if you and them else "me" if you else "listen"
-    return "call" if {line.speaker for line in tidy.read_transcript(text)} & {"You", "Them"} else ""
-
-
 def save(path: Path, text: str) -> None:
     """Replace a file in one step, so a crash cannot leave it half written. Its folder may have been moved."""
     path.parent.mkdir(exist_ok=True)
@@ -423,14 +412,6 @@ def load_env(path: Path) -> None:
 def show_in_finder(path: Path) -> None:
     """Open Finder with the file selected."""
     subprocess.run(["open", "-R", str(path)], check=True)
-
-
-def audio_path(folder: Path, name: str, track: str) -> Path | None:
-    """Return a session's audio for one track, or None if it is missing."""
-    if track != "file":
-        path = folder / f"{name}-{track}.wav"
-        return path if path.exists() else None
-    return next((path for path in sorted(folder.glob(f"{name}-file.*")) if path.suffix in FILE_TYPES), None)
 
 
 async def unless_gone(request: Request, work: Coroutine[None, None, str]) -> str | None:
@@ -909,6 +890,8 @@ def create_app(
             await send({"done": True, "saved": f"{folder.name}/{transcript.name}" if saved else None})
 
         recording.add(name)
+        marker = folder / f"{name}{RECORDING}"  # tells mcp_server.py, which cannot see the set above
+        marker.touch()
         await send({"name": name})
         try:
             async with (
@@ -921,6 +904,7 @@ def create_app(
                     tasks.create_task(stream.transcribe())
         finally:
             recording.discard(name)
+            marker.unlink(missing_ok=True)
             for stream in streams:
                 stream.stop()
         if connected:
@@ -959,6 +943,9 @@ def main() -> None:
         print(report)
         sys.exit(0 if ready else 1)
     listener = socket.create_server(("127.0.0.1", PORT))
+    # Only one live.py can hold the port, so nothing records yet and any marker is left from a crash
+    for marker in (HERE / "transcripts").glob(f"*{RECORDING}"):
+        marker.unlink(missing_ok=True)
     print("Loading the model...", flush=True)
     app = create_app(
         load_transcriber(),

@@ -12,6 +12,8 @@ Two optional features need a model that you connect. It can be a model on your o
 
 Verbatim comes with no model for these. Without one, everything else works.
 
+Claude Desktop and Claude Code can also search your past sessions. This is off until you set it up. It sends the text that Claude looks up to Anthropic, never the audio. See [Search past sessions from Claude](#search-past-sessions-from-claude).
+
 ![The page after a call, in dark mode. A strip of coloured pixels across the top shows who spoke when. Rough notes are on the left. The transcript is in the middle, with a name on each paragraph. The question box and an answer are on the right.](docs/screenshot.png)
 
 It needs a Mac with Apple silicon. To set it up, follow [SETUP.md](SETUP.md).
@@ -158,6 +160,17 @@ How the draft works:
 - If you use Claude and it declines a transcript, the API tries another Claude model in the same request. If that declines too, the page says so.
 
 Press « beside "Your notes" to fold the notes away when you don't need them. Press » to open them again. Tidying still reads them while they are folded.
+
+## Search past sessions from Claude
+
+Connect Claude Desktop or Claude Code with step 5 in [SETUP.md](SETUP.md). Then ask in a chat, such as "What did Sam say about the fence?" or "List my calls from last week". Claude searches your saved sessions and reads the parts it needs.
+
+- It can list sessions, search transcripts and notes, read a transcript or part of one, and read your notes and the Tidy up draft. It cannot change anything.
+- The search matches words, not meaning. Claude can try other words, but if it misses something you know is there, tell it a word that was said.
+- What Claude looks up goes to Anthropic, even if Verbatim uses a model on your Mac.
+- A session that still records is left out until it ends.
+- It is read from `transcripts/` each time, so your changes to the files count at once.
+- What it reads counts towards your Claude plan's limits. `transcripts/mcp-usage.csv` has a row for each time Claude used a tool: the time, the tool, how many results, how many characters were sent, whether some was left out, and how long it took. It never holds words from a search or a session. The tokens used are not known here, because only Claude sees them.
 
 ## Transcribe a recording in the terminal
 

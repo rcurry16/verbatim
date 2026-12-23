@@ -36,10 +36,10 @@ def packages_ready(script: str) -> bool:
 
 
 def check_setup() -> tuple[str, bool]:
-    """Return a report on steps 1 to 4 in SETUP.md, and whether step 1, the only one needed, is done.
+    """Return a report on steps 1 to 5 in SETUP.md, and whether step 1, the only one needed, is done.
 
     Each step is a line that says done, or what is still to do. It only reports. It loads no model and installs
-    nothing. It does not check that the model answers, because that can be billed.
+    nothing. It does not check that the model answers, because that can be billed, or that Claude is connected in step 5.
     """
     model = tidy.chosen_model()
     download = "run `uvx --from huggingface_hub hf download {}`"
@@ -60,6 +60,7 @@ def check_setup() -> tuple[str, bool]:
                 (not model or model.script != "claude.py" or packages_ready("claude.py"), "run `uv sync --script claude.py`"),
             ],
         ),
+        ("Search from Claude", [(packages_ready("mcp_server.py"), "follow step 5 in SETUP.md")]),
     ]
     lines = []
     for number, (title, checks) in enumerate(steps, 1):

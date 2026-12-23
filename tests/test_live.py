@@ -1912,7 +1912,7 @@ def fake_setup(monkeypatch, tmp_path, packages, models, helper, credentials):
 
 def test_the_set_up_check_lists_every_step_as_done_on_a_mac_with_everything(monkeypatch, tmp_path):
     models = {setup_check.MODEL_ID, setup_check.SPEAKER_MODEL_ID}
-    fake_setup(monkeypatch, tmp_path, {"transcribe.py", "claude.py"}, models, True, True)
+    fake_setup(monkeypatch, tmp_path, {"transcribe.py", "claude.py", "mcp_server.py"}, models, True, True)
     monkeypatch.setenv("TRANSCRIBE_LANGUAGE", "fr")
     monkeypatch.setenv("TRANSCRIBE_CLAUDE_MODEL", "claude-test")
     report, ready = setup_check.check_setup()
@@ -1921,6 +1921,7 @@ def test_the_set_up_check_lists_every_step_as_done_on_a_mac_with_everything(monk
         "2. Label speakers: done\n"
         "3. Record an app: done\n"
         "4. Connect a model: done\n"
+        "5. Search from Claude: done\n"
         "Language: fr\n"
         "Model: claude-test, through Anthropic"
     )
@@ -1935,6 +1936,7 @@ def test_the_set_up_check_says_how_to_finish_each_step_on_a_mac_with_only_step_1
         "2. Label speakers: not done. Still to do: follow step 2 in SETUP.md.\n"
         "3. Record an app: not done. Still to do: run `./call_audio/build.sh`.\n"
         "4. Connect a model: not done. Still to do: add a key, or the address and name of a model, as step 4 in SETUP.md says.\n"
+        "5. Search from Claude: not done. Still to do: follow step 5 in SETUP.md.\n"
         "Language: en\n"
         "Model: none"
     )
@@ -1981,7 +1983,11 @@ def test_the_set_up_check_prints_its_report_and_never_opens_the_port(monkeypatch
     assert capsys.readouterr().out == "The report\n"
 
 
-def test_starting_says_where_the_page_is_and_opens_no_browser_tab(monkeypatch, capsys):
+def test_starting_says_where_the_page_is_and_opens_no_browser_tab(monkeypatch, capsys, tmp_path):
+    (tmp_path / "transcripts").mkdir()
+    marker = tmp_path / "transcripts" / f"{NAME}{live.RECORDING}"
+    marker.touch()  # left by a crash
+    monkeypatch.setattr(live, "HERE", tmp_path)
     ran = []
 
     class Server:
@@ -2004,6 +2010,7 @@ def test_starting_says_where_the_page_is_and_opens_no_browser_tab(monkeypatch, c
     live.main()
     assert opened == []
     assert ran == [(app, [listener])]
+    assert not marker.exists()
     assert capsys.readouterr().out == "Loading the model...\nReady at http://localhost:8778 (press Ctrl+C to quit)\n"
 
 
@@ -2378,6 +2385,17 @@ def test_the_sessions_are_listed_newest_first(client, transcripts):
     ]
 
 
+def test_a_session_is_marked_while_it_records_so_the_search_server_leaves_it_out(client, tmp_path):
+    with client.websocket_connect(LIVE, headers={"origin": live.ORIGIN}) as ws:
+        marker = tmp_path / "transcripts" / f"{json.loads(ws.receive_text())['name']}{live.RECORDING}"
+        assert marker.exists()
+        ws.close()
+        deadline = time.monotonic() + 5
+        while marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+    assert not marker.exists()
+
+
 def test_no_folder_gives_an_empty_list(client):
     assert client.post("/sessions", headers=HEADERS).json() == []
 
@@ -2461,7 +2479,7 @@ def test_a_speaker_is_renamed_on_every_line_and_can_be_renamed_again(client, tra
         ("Speaker 1", "Speaker 9", '"Speaker 9" is a label Verbatim uses. Choose another name.'),
         ("Speaker 1", "You", '"You" is a label Verbatim uses. Choose another name.'),
         ("Speaker 3", "Sam", "Speaker 3 is not in the saved transcript any more. Open the session again."),
-        ("You", "Ryan", "You is not in the saved transcript any more. Open the session again."),
+        ("You", "Margaret", "You is not in the saved transcript any more. Open the session again."),
     ],
 )
 def test_a_name_that_cannot_be_used_is_explained(client, transcripts, old, new, message):

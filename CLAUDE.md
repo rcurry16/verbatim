@@ -4,7 +4,7 @@ Local speech-to-text for a Mac with Apple silicon, built on Cohere Transcribe 2 
 
 ## Check command
 
-Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py`, `transcribe.py`, `models.py` and `setup_check.py`, then pytest on every file in `tests/` except `test_page.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
+Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py`, `transcribe.py`, `sessions.py`, `models.py`, `setup_check.py` and `mcp_server.py`, then pytest on every file in `tests/` except `test_page.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
 
 ## Page tests
 
@@ -25,6 +25,8 @@ Run `./check-page.sh` after any change to `live.html`. It runs `tests/test_page.
 - `live.html` has three views, set by `showView`: the start page, a session that records, and one that has ended or been opened again. Start and Stop are one button, which moves between them. `drawStrip` draws who spoke when, as pixels: You above the line, everyone else below. `drawLevels` draws loudness while a session records.
 - `POST /sessions` lists the sessions with a transcript, except one that still records, and `POST /session` sends one. There is no index: both read `transcripts/` each time. `session_kind` tells Me, Call, Listen and File apart by their audio files. `tidy.read_draft` and `models.read_record` read back what `tidy.format_draft` and `models.format_answer` wrote, so change each pair together.
 - `POST /rename` names a speaker in the saved transcript (`name_speaker`). The "Speakers named in Verbatim" line under the heading lists the names given, so `tidy.read_transcript` can tell a name from a colon in the text.
+- `sessions.py` reads and searches `transcripts/`, with the standard library only. `live.py` shares its `session_kind`, `audio_path` and `NAME_PATTERN`. `search` builds an SQLite full-text index in memory each time, so there is no index on disk to keep in step with the files. It matches words and their endings, not meaning, so the tools' descriptions tell Claude to try other words. What it returns is capped (`SEARCH_MAX`, `READ_MAX`), because it uses up the user's Claude plan.
+- `mcp_server.py` offers `sessions.py` to Claude Desktop and Claude Code as four read-only tools, over stdio. The app starts it, not `live.py`. It logs each call, without any words, in `transcripts/mcp-usage.csv`. It cannot see `live.py`'s `recording` set, so `live.py` keeps an empty `NAME.recording` file while a session records, and the tools leave that session out.
 - `call_audio/` is a Swift helper that records one app's sound and sends it to `live.py` over a Unix socket. macOS gives it silence unless it runs as its own app, so `live.py` starts it with `open`.
 
 `uv run live.py --check` prints which steps in `SETUP.md` are done (`check_setup` in `setup_check.py`), then exits. It loads no model and opens no port. If `SETUP.md` gains or loses a step, change `check_setup` and its tests to match.
@@ -35,11 +37,11 @@ The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it 
 
 ## Conventions
 
-- Dependencies live in each script's inline `# /// script` block. There is no `pyproject.toml`. `check.sh` lints every Python file, and type checks the eight files named above. If one of those files gains a dependency, add it to the matching `--with` list in `check.sh`. The `anthropic` version there must match the one in `claude.py`. The exception is `transcribe.py`: mypy checks it without torch, transformers or pyannote, and treats them as untyped, so the check stays light. It has no tests, because it loads the model when it starts.
+- Dependencies live in each script's inline `# /// script` block. There is no `pyproject.toml`. `check.sh` lints every Python file, and type checks the ten files named above. If one of those files gains a dependency, add it to the matching `--with` list in `check.sh`. The `anthropic` version there must match the one in `claude.py`, and `mcp` the one in `mcp_server.py`. The exception is `transcribe.py`: mypy checks it without torch, transformers or pyannote, and treats them as untyped, so the check stays light. It has no tests, because it loads the model when it starts.
 - Settings a user may change are read from the environment: `TRANSCRIBE_LANGUAGE`, `TRANSCRIBE_MODEL_URL`, `TRANSCRIBE_MODEL`, `TRANSCRIBE_MODEL_KEY` and `TRANSCRIBE_CLAUDE_MODEL`. `live.py` loads `.env` (`load_env`) and the scripts it runs inherit it. Add new ones the same way, so a pull never conflicts with someone's settings. List each one in `.env.example`, commented out.
 - `transformers` is pinned to a commit, and `pyannote.audio` to a version. `share_window_passes` in `transcribe.py` patches pyannote internals, so recheck it before changing that pin.
 - Routes that save files or return session data, and the WebSocket, check the `Origin` header (`session_name()` in `live.py` does it for every route about one session). Any website can send requests to a localhost port, so add the check to any new route like these.
-- Write text files in `transcripts/` (transcripts, notes, drafts) through `save()` in `live.py`. It writes atomically and recreates the folder if someone moved it. Audio is written directly, as it streams.
+- Write text files in `transcripts/` (transcripts, notes, drafts) through `save()` in `live.py`. It writes atomically and recreates the folder if someone moved it. The exception is `mcp-usage.csv`, which `mcp_server.py` adds to in place, because two apps can each run a copy. Audio is written directly, as it streams.
 - Errors shown to the user (`TidyError`, `FileError`, `PlainTextResponse` bodies) say what to do next. Messages that point to setup name a step in `SETUP.md`, and tests match on that text. Renumber them together.
 - Write docs, comments and page text in plain English, with short sentences and everyday words.
 - Comments explain why, not what. Docstrings on public functions.
@@ -51,6 +53,7 @@ The tests and their data are in `tests/`. The code they import is one folder up,
 
 - `test_live.py` covers `live.py`, `live_session.py`, `models.py` and `setup_check.py`. `fake_transcribe` reads numbered words back from the loudness of synthetic audio, so tests can check exact text.
 - `test_page.py` covers `live.html`. Each test starts `live.py`'s app on a free port. The fake microphone plays `speech(0, 4)`, so a session's text is exact.
+- `test_sessions.py` covers `sessions.py`, and starts the real `mcp_server.py` over stdio.
 - `test_tidy.py` covers `tidy.py` against `tests/test_data/`, which holds an invented call. Keep test data invented. Never add a real transcript.
 
 ## Private files
