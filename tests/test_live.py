@@ -266,6 +266,27 @@ def local_model(monkeypatch):
     monkeypatch.setenv("TRANSCRIBE_MODEL", "small-model")
 
 
+def install_fake_trash(place, monkeypatch):
+    """Stand in for /usr/bin/trash, so the tests put nothing in the user's Trash. Returns the folder it moves files to.
+
+    Like the real one with -s, it moves the files in order and stops at the first it cannot move. Here that is one that is read-only.
+    """
+    moved, script = place / "Trash", place / "fake-trash.sh"
+    moved.mkdir()
+    script.write_text(
+        '#!/bin/sh\n[ "$1" = -s ] || exit 64\nshift\n'
+        f'for file in "$@"; do [ -w "$file" ] || exit 5; mv "$file" "{moved}/" || exit 5; done\n'
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(live, "TRASH", script)
+    return moved
+
+
+@pytest.fixture(autouse=True)
+def trash(tmp_path_factory, monkeypatch):
+    return install_fake_trash(tmp_path_factory.mktemp("trash"), monkeypatch)
+
+
 @pytest.fixture
 def shown():
     """Return the files the app was asked to show in Finder. The tests never open Finder."""
@@ -2514,3 +2535,190 @@ def test_an_answer_is_read_back_whole(client, tmp_path, clock):
     post_question(client, "One?\n\nTwo?")
     [item] = models.read_record((tmp_path / "transcripts" / f"{NAME}-model.md").read_text())
     assert (item["asked"], item["said"]) == ("One?\nTwo?", "Two facts.\n\nModel: T is black.\n\nTokens: none left.")
+
+
+ENDINGS = (".md", "-notes.md", "-tidy.md", "-model.md", "-before-labels.md", "-you.wav", "-them.wav", "-file.m4a", " my copy.txt")
+AUDIO = ("-you.wav", "-them.wav", "-file.m4a")
+OTHER = "2026-12-07-205317"  # a second later
+
+
+def save_every_kind(folder):
+    """Save two sessions with every kind of file, and the two logs. Returns what each file holds."""
+    for name in (NAME, OTHER):
+        for ending in ENDINGS:
+            (folder / f"{name}{ending}").write_text(f"{name}{ending}")
+    for log in ("model-usage.csv", "mcp-usage.csv"):
+        (folder / log).write_text(f"Time,Session\n2026-12-07 21:00:00,{NAME}\n")
+    return read_all(folder)
+
+
+def read_all(folder):
+    return {path.name: path.read_text() for path in folder.iterdir()}
+
+
+def delete(client, what="session", name=NAME, headers=None):
+    return client.post("/delete", params={"name": name, "what": what}, headers=HEADERS if headers is None else headers)
+
+
+def test_deleting_a_session_moves_every_file_of_it_and_no_other_to_the_trash(client, transcripts, trash):
+    before = save_every_kind(transcripts)
+    assert delete(client).status_code == 204
+    assert read_all(trash) == {f"{NAME}{ending}": f"{NAME}{ending}" for ending in ENDINGS}
+    assert read_all(transcripts) == {name: text for name, text in before.items() if not name.startswith(NAME)}
+    assert [session["name"] for session in client.post("/sessions", headers=HEADERS).json()] == [OTHER]
+
+
+def test_deleting_the_audio_leaves_every_text_file_as_it_was(client, transcripts, trash):
+    before = save_every_kind(transcripts)
+    (transcripts / f"{NAME}.md").write_text(CALL_SESSION)
+    assert client.post("/session", params={"name": NAME}, headers=HEADERS).json()["audio"] is True
+    assert delete(client, "audio").status_code == 204
+    gone = {f"{NAME}{ending}" for ending in AUDIO}
+    assert set(read_all(trash)) == gone
+    assert read_all(transcripts) == {name: text for name, text in before.items() if name not in gone} | {f"{NAME}.md": CALL_SESSION}
+    saved = client.post("/session", params={"name": NAME}, headers=HEADERS)
+    assert (saved.status_code, saved.json()["audio"]) == (200, False)
+
+
+@pytest.mark.parametrize("what", ["session", "audio"])
+def test_nothing_is_deleted_while_the_session_records(client, trash, what):
+    with client.websocket_connect(LIVE, headers={"origin": live.ORIGIN}) as ws:
+        name = json.loads(ws.receive_text())["name"]
+        refused = delete(client, what, name)
+        assert (refused.status_code, refused.text) == (409, "This session is still recording. Wait for it to end, then try again.")
+        ws.send_text("stop")
+        while "done" not in json.loads(ws.receive_text()):
+            pass
+    assert read_all(trash) == {}
+
+
+@pytest.mark.parametrize("what", ["session", "audio"])
+@pytest.mark.parametrize("job", ["label", "tidy", "answer"])
+def test_nothing_is_deleted_until_the_work_on_that_session_ends(call, tmp_path, trash, job, what):
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def hold():
+            started.set()
+            await release.wait()
+
+        async def write(system, user):
+            await hold()
+            return await fake_write(system, user)
+
+        async def transcribe_file(path, speakers, clean):
+            await hold()
+            return await fake_transcribe_file(path, speakers, clean)
+
+        async def ask(system, user):
+            yield "Yes"  # the reply has started, and has not ended
+            await hold()
+            yield USAGE
+
+        app = live.create_app(fake_transcribe, write, transcribe_file, call, ask, tmp_path / "reference")
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url=live.ORIGIN, headers=HEADERS) as client:
+            body = json.dumps({"question": "Who spoke?", "transcript": "Them: Hello?", "notes": ""}) if job == "answer" else ""
+            (call / f"{OTHER}.md").write_text("Another session")
+            async with asyncio.timeout(5):
+                running = asyncio.create_task(client.post(f"/{job}", params={"name": NAME}, content=body))
+                await started.wait()
+                refused = await client.post("/delete", params={"name": NAME, "what": what})
+                other = await client.post("/delete", params={"name": OTHER, "what": "session"})
+                during = set(read_all(trash))
+                release.set()
+                assert (await running).status_code == 200
+                after = await client.post("/delete", params={"name": NAME, "what": what})
+        return refused, other, during, after
+
+    refused, other, during, after = asyncio.run(run())
+    assert (refused.status_code, refused.text) == (
+        409,
+        "Label speakers, Tidy up or an answer is still running for this session. Wait for it to finish, then try again.",
+    )
+    assert (other.status_code, during) == (204, {f"{OTHER}.md"})
+    assert after.status_code == 204
+
+
+def test_late_notes_and_questions_do_not_bring_back_a_deleted_session(client, transcripts):
+    save_every_kind(transcripts)
+    assert delete(client).status_code == 204
+    late = client.put("/notes", params={"name": NAME}, content=b"late", headers=HEADERS)
+    message = "This session is in the Trash, so your notes are not saved. To save them, put its files back in transcripts/, then change the notes."
+    assert (late.status_code, late.text) == (410, message)
+    asked = post_question(client)
+    assert (asked.status_code, asked.text) == (410, "This session is in the Trash. Put its files back in transcripts/, then try again.")
+    assert not [name for name in read_all(transcripts) if name.startswith(NAME)]
+    (transcripts / f"{NAME}.md").write_text("Put back")
+    assert put_notes(client, "more") == 204
+    assert (transcripts / f"{NAME}-notes.md").read_text() == "more"
+    assert post_question(client).status_code == 200
+
+
+SOME_MOVED = "Some of its other files are in the Trash already. "
+
+
+@pytest.mark.parametrize(
+    ("what", "ending", "moved"), [("session", "-notes.md", SOME_MOVED), ("audio", "-you.wav", SOME_MOVED), ("audio", "-file.m4a", "")]
+)
+def test_a_file_that_cannot_be_moved_is_named_and_the_session_stays(client, transcripts, trash, what, ending, moved):
+    save_every_kind(transcripts)
+    stuck = transcripts / f"{NAME}{ending}"
+    stuck.chmod(0o444)
+    failed = delete(client, what)
+    assert (failed.status_code, failed.text) == (
+        500,
+        (
+            f"Could not move transcripts/{stuck.name} to the Trash, so the {what} is not deleted yet. {moved}"
+            "Check in Finder that the file is not locked, then try again."
+        ),
+    )
+    assert stuck.exists()
+    assert bool(read_all(trash)) == bool(moved)
+    assert NAME in [session["name"] for session in client.post("/sessions", headers=HEADERS).json()]
+    stuck.chmod(0o644)
+    assert delete(client, what).status_code == 204
+    assert not stuck.exists()
+
+
+@pytest.mark.parametrize("what", ["session", "audio"])
+def test_without_the_trash_command_nothing_is_deleted_and_the_message_says_to_use_finder(client, transcripts, monkeypatch, what):
+    before = save_every_kind(transcripts)
+    monkeypatch.setattr(live, "TRASH", live.Path("/nowhere/trash"))
+    failed = delete(client, what)
+    files = "the audio files" if what == "audio" else "the files"
+    assert (failed.status_code, failed.text) == (
+        500,
+        (
+            "Nothing was deleted, because this Mac has no trash command. It comes with macOS 15. "
+            f"In Finder, open transcripts and delete {files} that start with {NAME}."
+        ),
+    )
+    assert read_all(transcripts) == before
+
+
+@pytest.mark.parametrize("headers", [{}, {"origin": "https://example.com"}, {"origin": "null"}])
+def test_other_websites_cannot_delete(client, transcripts, trash, headers):
+    save_every_kind(transcripts)
+    assert [delete(client, what, headers=headers).status_code for what in ("session", "audio")] == [403, 403]
+    assert read_all(trash) == {}
+
+
+@pytest.mark.parametrize("name", ["", "2026", "*", "model-usage", f"../{NAME}", f"{NAME}*", f"{NAME}\n"])
+def test_only_a_session_can_be_deleted(client, transcripts, trash, name):
+    save_every_kind(transcripts)
+    assert [delete(client, what, name).status_code for what in ("session", "audio")] == [400, 400]
+    assert read_all(trash) == {}
+
+
+@pytest.mark.parametrize("what", ["", "notes", "Session"])
+def test_a_delete_that_does_not_say_what_is_refused(client, transcripts, trash, what):
+    save_every_kind(transcripts)
+    assert delete(client, what).status_code == 400
+    assert read_all(trash) == {}
+
+
+def test_deleting_what_has_gone_says_so(client, transcripts):
+    assert (delete(client, "audio").status_code, delete(client, "audio").text) == (
+        404, "There is nothing to delete, because the files are not in transcripts/ any more. Reload the page."
+    )
+    assert delete(client, name=OTHER).status_code == 404

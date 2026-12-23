@@ -71,6 +71,16 @@ The start page lists every session that has a transcript, newest first. Click on
 - A session that still records is not in the list, so a second tab cannot open it.
 - The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
 
+### Delete a session
+
+To delete a session, press "Delete" beside it in the list, or "Delete session" when it is open. To free space but keep the text, open it and press "Delete audio" beside the player. Each asks you first, and moves the files to the Mac's Trash.
+
+- "Delete session" moves every file in `transcripts/` that starts with the session's name. The two logs, `model-usage.csv` and `mcp-usage.csv`, stay as they are.
+- "Delete audio" leaves the transcript, notes, draft and answers. You can no longer play the session or label its speakers. A Me or Listen session no longer shows which it was.
+- The space is free only when you empty the Trash. Until then, you can drag the files back into `transcripts/`, and the session is in the list again.
+- You cannot delete a session while it records, or while "Label speakers", "Tidy up" or an answer is running for it.
+- It needs macOS 15 or later. On an older Mac, delete the files in Finder.
+
 ### Name the speakers
 
 After a session, the names under the strip show who spoke, with each one's share of the words. Click a name, such as "Speaker 2" or "Them", type the real one and press Enter. Escape, or a click elsewhere, leaves it as it was.

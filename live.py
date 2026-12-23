@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import wave
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -38,6 +39,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.routing import Route, WebSocketRoute
+from starlette.types import ASGIApp, Receive, Scope, Send
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 import setup_check
@@ -72,6 +74,7 @@ FILE_TIMEOUT = 1800  # seconds. A 16-minute recording takes about 25 with speake
 TRACKS = {"you", "them", "file"}  # the microphone, the app, an uploaded file
 NAME_MAX = 40  # characters in a speaker's name
 SAVED = {"transcript": "", "tidy": "-tidy"}  # the files the page can show in Finder, and how each one's name ends
+TRASH = Path("/usr/bin/trash")  # it comes with macOS 15
 
 USAGE_HEADER = (
     "Time,Session,Call,Model,Input tokens,Cache write tokens,Cache read tokens,Output tokens,Estimated cost (USD)\n"
@@ -414,6 +417,30 @@ def show_in_finder(path: Path) -> None:
     subprocess.run(["open", "-R", str(path)], check=True)
 
 
+def move_to_trash(paths: list[Path]) -> Path | None:
+    """Move files to the Trash in this order. Returns the first that could not be moved, and leaves those after it.
+
+    Raises FileNotFoundError if this Mac has no trash command.
+    """
+    subprocess.run([TRASH, "-s", *paths], check=False)  # it prints any error in the terminal
+    return next((path for path in paths if path.exists()), None)
+
+
+class Working:
+    """Counts the requests that run for each session, until the last word of the reply has been sent."""
+
+    def __init__(self, app: ASGIApp, running: Counter[str]) -> None:
+        self.app, self.running = app, running
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        name = Request(scope).query_params.get("name", "")
+        self.running[name] += 1
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.running[name] -= 1
+
+
 async def unless_gone(request: Request, work: Coroutine[None, None, str]) -> str | None:
     """Wait for some work and return its result. If the page stops listening first, stop the work and return None."""
     task = asyncio.create_task(work)
@@ -462,6 +489,13 @@ def create_app(
     written: dict[str, list[tuple[int, str]]] = {}  # the entries added to each model record, with their places
     spent: dict[str, list[Usage]] = {}  # what each session's calls used, since live.py started
     recording: set[str] = set()  # the sessions that have not ended
+    running: Counter[str] = Counter()  # how many of Label speakers, Tidy up and answers run for each session
+    working = [Middleware(Working, running)]
+    deleted: set[str] = set()  # the sessions moved to the Trash since live.py started
+
+    def in_trash(name: str) -> bool:
+        """Say whether a session was deleted, so that nothing brings back a file of it. The user can put it back from the Trash."""
+        return name in deleted and not (folder / f"{name}.md").exists()
 
     def spend(name: str, call: str, usage: Usage) -> None:
         """Count a call to the model towards its session's cost, and add it to the usage log."""
@@ -667,6 +701,7 @@ def create_app(
             {
                 "kind": session_kind(folder, name, text),
                 "title": tidy.session_title(text, rough),
+                "audio": any(audio_path(folder, name, track) for track in TRACKS),
                 "paragraphs": [asdict(paragraph) for paragraph in saved_paragraphs(text)],
                 "notes": rough,
                 "draft": saved and describe_draft(name, *saved, lines, text, read_file(name, "-tidy")),
@@ -705,13 +740,57 @@ def create_app(
         }
 
     async def notes(request: Request) -> Response:
-        """Save a session's notes next to its transcript. Empty notes leave no file."""
-        path = folder / f"{session_name(request)}-notes.md"
+        """Save a session's notes next to its transcript. Empty notes leave no file, and nor do late ones for a deleted session."""
+        name = session_name(request)
+        path = folder / f"{name}-notes.md"
         text = (await request.body()).decode()
+        if in_trash(name):
+            return PlainTextResponse(
+                f"This session is in the Trash, so your notes are not saved. To save them, put its files back in {folder.name}/, "
+                "then change the notes.",
+                410,
+            )
         if text.strip():
             save(path, text)
         else:
             path.unlink(missing_ok=True)
+        return Response(status_code=204)
+
+    async def delete(request: Request) -> Response:
+        """Move all of a session's files to the Trash, or only its audio. Nothing here deletes a file for good."""
+        name, what = session_name(request), request.query_params.get("what")
+        if what not in {"session", "audio"}:
+            raise HTTPException(400)
+        if name in recording:
+            return PlainTextResponse("This session is still recording. Wait for it to end, then try again.", 409)
+        if running[name]:  # it may save a file when it finishes
+            return PlainTextResponse(
+                "Label speakers, Tidy up or an answer is still running for this session. Wait for it to finish, then try again.", 409
+            )
+        files = [path for path in folder.glob(f"{name}*") if path.is_file() and (what == "session" or path.suffix in FILE_TYPES)]
+        if not files:
+            return PlainTextResponse(
+                f"There is nothing to delete, because the files are not in {folder.name}/ any more. Reload the page.", 404
+            )
+        # The transcript goes last. If another file cannot be moved, the session is still in the list to try again
+        files.sort(key=lambda path: (path.name == f"{name}.md", path.name))
+        try:
+            stuck = await asyncio.to_thread(move_to_trash, files)
+        except FileNotFoundError:
+            return PlainTextResponse(
+                "Nothing was deleted, because this Mac has no trash command. It comes with macOS 15. "
+                f"In Finder, open {folder.name} and delete the {'audio ' if what == 'audio' else ''}files that start with {name}.",
+                500,
+            )
+        if stuck:
+            return PlainTextResponse(
+                f"Could not move {folder.name}/{stuck.name} to the Trash, so the {what} is not deleted yet. "
+                f"{'' if stuck == files[0] else 'Some of its other files are in the Trash already. '}"
+                "Check in Finder that the file is not locked, then try again.",
+                500,
+            )
+        if what == "session":
+            deleted.add(name)
         return Response(status_code=204)
 
     async def draft(request: Request) -> Response:
@@ -758,6 +837,8 @@ def create_app(
             raise HTTPException(400) from None
         if not question:
             raise HTTPException(400)
+        if in_trash(name):
+            return PlainTextResponse(f"This session is in the Trash. Put its files back in {folder.name}/, then try again.", 410)
         if files and Path(files[0][0]).suffix.lower() not in REFERENCE_TYPES:
             return PlainTextResponse("Choose a .md or .txt file.", 415)
         if not transcript:
@@ -921,14 +1002,15 @@ def create_app(
             Route("/cost", cost, methods=["POST"]),  # a GET from our own page has no origin to check
             Route("/reveal", show, methods=["POST"]),
             Route("/file", upload, methods=["POST"]),
-            Route("/label", label, methods=["POST"]),
+            Route("/label", label, methods=["POST"], middleware=working),
             Route("/audio", audio),
             Route("/sessions", sessions, methods=["POST"]),  # as for /cost
             Route("/session", session, methods=["POST"]),
             Route("/rename", rename, methods=["POST"]),
             Route("/notes", notes, methods=["PUT"]),
-            Route("/tidy", draft, methods=["POST"]),
-            Route("/answer", answer, methods=["POST"]),
+            Route("/delete", delete, methods=["POST"]),
+            Route("/tidy", draft, methods=["POST"], middleware=working),
+            Route("/answer", answer, methods=["POST"], middleware=working),
             WebSocketRoute("/live", live),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=["localhost"])],
