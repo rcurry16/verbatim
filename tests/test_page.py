@@ -10,11 +10,11 @@ import socket
 import threading
 
 import pytest
+import test_live
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
 import live
-import test_live
 import tidy
 from live_session import Segment
 

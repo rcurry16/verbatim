@@ -1,4 +1,4 @@
-"""Tests for tidy.py. They use an answer Gemma gave to test_data/tidy-call.txt, and never call a model."""
+"""Tests for tidy.py. They use an answer Gemma gave to tests/test_data/tidy-call.txt, and never call a model."""
 
 import re
 from datetime import datetime

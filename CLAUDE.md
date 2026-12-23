@@ -4,11 +4,11 @@ Local speech-to-text for a Mac with Apple silicon, built on Cohere Transcribe 2 
 
 ## Check command
 
-Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py` and `transcribe.py`, then pytest on `test_live.py` and `test_tidy.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
+Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py` and `transcribe.py`, then pytest on every file in `tests/` except `test_page.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
 
 ## Page tests
 
-Run `./check-page.sh` after any change to `live.html`. It runs `test_page.py`, which drives the page in a headless browser against the real `live.py` app and the fake models in `test_live.py`. `./check.sh` does not run it, because it needs Playwright and a browser download. The one-off install is in the README, under "Change the code".
+Run `./check-page.sh` after any change to `live.html`. It runs `tests/test_page.py`, which drives the page in a headless browser against the real `live.py` app and the fake models in `test_live.py`. `./check.sh` does not run it, because it needs Playwright and a browser download. The one-off install is in the README, under "Change the code".
 
 ## How it fits together
 
@@ -46,9 +46,11 @@ The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it 
 
 ## Tests
 
+The tests and their data are in `tests/`. The code they import is one folder up, so `check.sh` and `check-page.sh` set `PYTHONPATH`. To run one test by hand, set it too.
+
 - `test_live.py` covers `live.py` and `live_session.py`. `fake_transcribe` reads numbered words back from the loudness of synthetic audio, so tests can check exact text.
 - `test_page.py` covers `live.html`. Each test starts `live.py`'s app on a free port. The fake microphone plays `speech(0, 4)`, so a session's text is exact.
-- `test_tidy.py` covers `tidy.py` against `test_data/`, which holds an invented call. Keep test data invented. Never add a real transcript.
+- `test_tidy.py` covers `tidy.py` against `tests/test_data/`, which holds an invented call. Keep test data invented. Never add a real transcript.
 
 ## Private files
 
