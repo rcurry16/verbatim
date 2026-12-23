@@ -1,8 +1,8 @@
 # Set up
 
-This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 5 are optional. Do only the ones you want.
+This gets Verbatim running on your Mac. Step 1 is needed. Steps 2 to 6 are optional. Do only the ones you want.
 
-Transcribing runs on your Mac. Step 4 connects a model for drafts and questions, which can run on your Mac or online.
+Transcribing runs on your Mac, and so do the titles in step 6. Step 4 connects a model for drafts and questions, which can run on your Mac or online.
 
 ## What you need
 
@@ -43,7 +43,7 @@ To see which steps are done, at any time:
 uv run live.py --check
 ```
 
-It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the model in use. It only reports, and it works while `live.py` runs in another terminal. For step 4 it checks that your settings are there, not that the model answers. For step 5 it checks that the package is installed, not that Claude is connected.
+It prints one line for each step on this page. A step that is not done shows what to run. It also prints the language and the model in use. It only reports, and it works while `live.py` runs in another terminal. For step 4 it checks that your settings are there, not that the model answers. For step 5 it checks that the package is installed, not that Claude is connected. For step 6 it asks macOS whether Apple's model is ready, and writes no title.
 
 ## 2. Label speakers (optional)
 
@@ -179,6 +179,34 @@ To check it, run `claude mcp list`. To undo it, run `claude mcp remove --scope u
 4. Quit Claude Desktop and open it again.
 
 If you move this folder, set it up again with the new path. `live.py` need not be running.
+
+## 6. Write titles (optional)
+
+This gives each Me, Call and Listen session a title that says what it was about, such as "Shed Roof Repair", a few seconds after it ends. It uses the model that comes with macOS. The text stays on your Mac, and it costs nothing.
+
+What you need:
+
+- macOS 26 or later.
+- Apple Intelligence turned on, in System Settings. Not every Mac can run it.
+- Apple's command line tools, version 26 or later. If you have none, run `xcode-select --install`.
+
+Build the helper once:
+
+```bash
+./title_writer/build.sh
+```
+
+It needs no permission from macOS, and it does not need step 3. To check it, run `uv run live.py --check`. If you have only just turned on Apple Intelligence, macOS can take a while to download the model.
+
+To title the sessions you already have, press Ctrl+C where `live.py` runs, then:
+
+```bash
+uv run live.py --titles
+```
+
+It prints each title as it is written.
+
+Without this step, a session's title is its first words, unless you type one or start a line of your notes with `Context:`. The same happens if the model is not ready, does not know your language or will not title a session. Nothing else changes.
 
 ## Model licences
 

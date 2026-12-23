@@ -303,3 +303,43 @@ def test_the_real_server_answers_each_tool_and_logs_no_words(folder):
     assert "fence" not in log.read_text()
     log.unlink()
     assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+FIFTY = "You: " + "word " * 49 + "word"
+
+
+def test_a_title_is_needed_from_50_words(folder):
+    (folder / f"{LATE}.md").write_text(transcript(FIFTY))
+    assert sessions.needs_title(folder, LATE) is True
+    (folder / f"{LATE}.md").write_text(transcript(FIFTY.removesuffix(" word")))
+    assert sessions.needs_title(folder, LATE) is False
+
+
+def test_japanese_words_are_counted_with_no_spaces_between_them(folder):
+    (folder / f"{LATE}.md").write_text(transcript("You: " + "庭" * 50))
+    assert sessions.needs_title(folder, LATE) is True
+
+
+@pytest.mark.parametrize(
+    ("heading", "ending", "saved"),
+    [
+        ("# Transcript, 1 October 2026, 12:00\n\nTitle typed in Verbatim: Sheds", "-notes.md", "Buy nails"),
+        ("# Transcript, 1 October 2026, 12:00\n\nTitle written by this Mac: Sheds", "-notes.md", "Buy nails"),
+        ("# Transcript, 1 October 2026, 12:00", "-notes.md", "Buy nails\nContext: a shed"),
+        ("# Transcript of shed.m4a, 1 October 2026, 12:00", "-notes.md", "Buy nails"),
+        ("# My own heading", "-file.m4a", ""),
+    ],
+)
+def test_no_title_is_needed_for_a_file_or_a_session_that_has_one(folder, heading, ending, saved):
+    (folder / f"{LATE}.md").write_text(transcript(FIFTY, heading=heading))
+    (folder / f"{LATE}{ending}").write_text(saved)
+    assert sessions.needs_title(folder, LATE) is False
+
+
+def test_a_session_that_has_gone_needs_no_title(folder):
+    assert sessions.needs_title(folder, LATE) is False
+
+
+def test_the_model_reads_a_short_transcript_whole_and_the_start_middle_and_end_of_a_long_one():
+    assert sessions.title_sample(transcript("You: Hello.", "Hi.")) == "[00:00:00] You: Hello.\n[00:00:10] Hi."
+    body = "[00:00:00] " + "".join(chr(97 + at // 1000) for at in range(20_000))
+    sample = sessions.title_sample(f"# Transcript, 7 December 2026, 20:53\n\n{body}\n")
+    assert sample == "\n...\n".join([body[:2500], body[len(body) // 2 - 1250 : len(body) // 2 + 1250], body[-2500:]])

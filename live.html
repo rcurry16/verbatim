@@ -93,6 +93,8 @@
   #head { padding: 0.9rem 1.75rem 0.8rem; border-bottom: 1px solid var(--line); background: var(--bar); }
   .head-row { display: flex; align-items: center; gap: 0.9rem; }
   #session-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; text-overflow: ellipsis; white-space: nowrap; }
+  #title-box { flex: 1; min-width: 0; padding: 0 0.5rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--page); color: inherit; font: inherit; font-size: 1.55rem; line-height: 1.25; font-weight: 600; letter-spacing: -0.025em; }
+  #edit-title { font-size: 0.9rem; }
   #session-when { white-space: nowrap; }
   #strip { margin-top: 0.8rem; }
   #play { flex: none; width: 2.9rem; min-width: 0; padding: 0; height: 2.9rem; }
@@ -218,7 +220,7 @@
     #start { display: block; }
     #new { max-height: none; margin-bottom: 1.5rem; }
     .head-row, #band { flex-wrap: wrap; }
-    #session-title { flex-basis: 12rem; }
+    #session-title, #title-box { flex-basis: 12rem; }
     #track, #levels { flex-basis: 16rem; }
     #panes { flex-direction: column; }
     :where(#panes) > section { min-height: 12rem; padding: 1.25rem; }
@@ -246,6 +248,7 @@
   <div class="head-row">
     <button id="to-sessions" class="small">‹ Sessions</button>
     <h2 id="session-title" tabindex="-1"></h2>
+    <button class="plain" id="edit-title" hidden>Edit title</button>
     <span id="session-when" class="when"></span>
     <button id="show-draft" class="small" hidden>Show draft</button>
     <button id="copy-transcript" class="small" hidden>Copy transcript</button>
@@ -758,6 +761,7 @@ function openNotes(name) {
   $("delete-session").hidden = false;
   draft = null;
   $("session-title").textContent = "";
+  $("edit-title").hidden = true;  // until its transcript is known to be saved
   $("session-when").textContent = describeSession(kind, name);
   showNotes(false);
   $("notes").value = savedNotes = $("question").value = "";
@@ -1113,10 +1117,53 @@ async function readSession(name) {
 // The title of a session that has just ended comes from its files, as it does in the list
 async function showTitleOf(name) {
   if (!name) return;
+  $("edit-title").hidden = false;
   try {
     const {title} = await readSession(name);
     if (name === notesName) $("session-title").textContent = title;
+    // This Mac may be writing a better one. live.py replies when it is done, and gives up after 30 seconds
+    const response = await fetch(`/title?name=${name}`, {method: "POST", signal: AbortSignal.timeout(TITLE_WAIT)});
+    if (!response.ok) return;
+    const written = await response.json();
+    if (name === notesName) $("session-title").textContent = written;
+    if (!$("start").hidden) loadSessions();  // the user has gone back to the list
   } catch {}  // the date still says which session it is
+}
+
+const TITLE_WAIT = 40000;  // ms
+
+function editTitle() {
+  const heading = $("session-title");
+  const box = typeOver($("edit-title"), heading.textContent, title => {
+    if (title !== heading.textContent) saveTitle(title);
+  }, box => {
+    heading.before(box);
+    heading.hidden = true;  // not taken out, because a title written by this Mac can arrive meanwhile
+  }, box => {
+    box.remove();
+    heading.hidden = false;
+  });
+  box.id = "title-box";
+  box.maxLength = 80;  // as live.py allows
+  box.setAttribute("aria-label", "Title");
+  box.select();
+}
+
+// An empty title goes back to the one the session would have had, which live.py sends
+let titleProblem = "";  // the last one shown, so a later save takes it away and leaves any other message
+
+async function saveTitle(title) {
+  const name = notesName;
+  try {
+    const response = await fetch(`/title?name=${name}`, {method: "PUT", body: title, signal: AbortSignal.timeout(5000)});
+    const reply = response.ok ? await response.json() : await response.text();
+    if (name !== notesName) return;  // another session has been opened
+    if (!response.ok) return setStatus(titleProblem = reply);
+    $("session-title").textContent = reply;
+    if ($("status").textContent === titleProblem) setStatus("");
+  } catch {
+    setStatus(titleProblem = "Could not save the title, because live.py did not reply. Check it is running in the terminal, then try again.");
+  }
 }
 
 async function openSession(name) {
@@ -1132,6 +1179,7 @@ async function openSession(name) {
     draft = saved.draft;
     $("notes").value = savedNotes = saved.notes;
     $("session-title").textContent = saved.title;
+    $("edit-title").hidden = false;
     $("session-title").focus();
     showParagraphs(saved.paragraphs);
     $("transcript-pane").scrollTop = 0;
@@ -1228,31 +1276,40 @@ function showVoices() {
 }
 
 function askName(old, button) {
-  const box = make("input", "");
-  box.value = /^(Them|Speaker \d+)$/.test(old) ? "" : old;
+  const box = typeOver(button, /^(Them|Speaker \d+)$/.test(old) ? "" : old, name => {
+    if (name && name !== old) nameSpeaker(old, name);
+  }, box => button.replaceWith(box), box => {
+    box.replaceWith(button);
+    if (namesWaiting) showVoices();
+  });
   box.placeholder = `Name ${old}`;
   box.maxLength = 40;  // as live.py allows
   box.setAttribute("aria-label", `Name ${old}`);
-  // Only Enter saves, so a half-typed name is never put on every line
+}
+
+// Opens a text box until Enter, Escape or a click elsewhere, and returns it. The button gets the focus back.
+// Put places the box, and restore takes it away. Only Enter saves, so half-typed words are never kept
+function typeOver(button, value, save, put, restore) {
+  const box = make("input", "");
+  box.value = value;
   let open = true;
   const close = () => {
     if (!open) return;  // taking the box away also makes it lose focus
     open = false;
-    box.replaceWith(button);
-    if (namesWaiting) showVoices();
+    restore(box);
   };
   box.onkeydown = event => {
     if (event.key === "Escape") { close(); button.focus(); }
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();  // or the button, which gets the focus back, would be pressed too
-    const name = box.value.trim();
     close();
     button.focus();
-    if (name && name !== old) nameSpeaker(old, name);
+    save(box.value.trim());
   };
   box.onblur = close;
-  button.replaceWith(box);
+  put(box);
   box.focus();
+  return box;
 }
 
 async function nameSpeaker(old, name) {
@@ -1321,7 +1378,7 @@ async function transcribeFile() {
       $("transcript-pane").scrollTop = 0;
       showNotes(Boolean(result.saved));
       openPlayer(result.name, "file");
-      showTitleOf(result.name);
+      showTitleOf(result.saved ? result.name : "");
       if (result.saved) setStatus(`Saved to ${result.saved}`, "transcript");
       else setStatus("No speech heard. The file is in the transcripts folder.");
     } else setStatus(await response.text());
@@ -1382,6 +1439,7 @@ const MUTED = inSafariTab
 function setBusy(busy, doing = "") {
   $("toggle").disabled = $("modes").disabled = $("notes").readOnly = $("back").disabled = $("to-sessions").disabled = $("show-draft").disabled = $("delete-session").disabled = $("delete-audio").disabled = busy;
   $("voices").inert = $("sessions").inert = busy;
+  $("edit-title").disabled = doing === "Deleting";  // a title can be typed while the others run
   job = doing;
   showTitle();
   showModel();
@@ -1442,7 +1500,7 @@ async function start() {
     closePlayer();
     clearItems();
     kind = mode;
-    $("delete-session").hidden = $("delete-audio").hidden = true;  // until live.py names this session, they would delete the last one
+    $("delete-session").hidden = $("delete-audio").hidden = $("edit-title").hidden = true;  // until live.py names this session, they would change the last one
     showView("live");
     showParagraphs([]);
     $("mic-meter").hidden = mode === "listen";
@@ -1630,6 +1688,7 @@ $("tidy").onclick = tidyUp;
 $("fold-notes").onclick = () => fold("notes-pane");
 $("fold-questions").onclick = () => fold("questions-pane");
 $("copy").onclick = copyDraft;
+$("edit-title").onclick = editTitle;
 $("label").onclick = labelSpeakers;
 $("back").onclick = () => showNotes(true);
 $("show-draft").onclick = showSavedDraft;

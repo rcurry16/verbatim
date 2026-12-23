@@ -17,6 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 
 import live
 import models
+import sessions
 import setup_check
 import tidy
 from live_session import Segment
@@ -67,6 +68,8 @@ class Server:
         self.jobs_run.set()
         self.answers_run = threading.Event()  # the model answers only while this is set
         self.answers_run.set()
+        self.titles_run = threading.Event()  # a title is written only while this is set
+        self.titles_run.set()
         listener = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://localhost:{listener.getsockname()[1]}"
         monkeypatch.setattr(live, "ORIGIN", self.url)
@@ -99,6 +102,10 @@ class Server:
             async for part in test_live.fake_answer(system, user):
                 yield part
 
+        async def title(text):
+            await live.asyncio.to_thread(self.titles_run.wait)
+            return "Shed Roof Repair"
+
         app = live.create_app(
             test_live.fake_transcribe,
             write,
@@ -107,6 +114,7 @@ class Server:
             answer,
             tmp_path / "reference",
             lambda path: None,
+            title=title,
         )
         self.uvicorn = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         self.thread = threading.Thread(target=self.uvicorn.run, kwargs={"sockets": [listener]})
@@ -122,6 +130,7 @@ class Server:
     def stop(self):
         self.jobs_run.set()
         self.answers_run.set()
+        self.titles_run.set()
         self.uvicorn.should_exit = True
         self.thread.join()
 
@@ -1760,7 +1769,7 @@ def test_the_top_of_an_open_session_stays_on_one_row_with_the_delete_controls(pa
 
     def rows():
         return [
-            len(set(page.evaluate(middles, ["to-sessions", "session-title", "session-when"]))),
+            len(set(page.evaluate(middles, ["to-sessions", "session-title", "edit-title", "session-when"]))),
             len(set(page.evaluate(middles, ["play", "track", "player-time", "speed", "delete-audio"]))),
             page.evaluate("Math.round($('voices-row').getBoundingClientRect().height / $('delete-session').getBoundingClientRect().height)"),
         ]
@@ -1840,7 +1849,7 @@ def test_a_recording_that_fails_to_start_does_not_offer_to_delete_the_last_sessi
     page.click("#toggle")
     expect(page.locator("#status")).to_have_text(re.compile("^The connection to live.py was lost."))
     expect(page.locator("#head")).to_be_visible()
-    for control in ("#delete-session", "#delete-audio"):
+    for control in ("#delete-session", "#delete-audio", "#edit-title"):
         expect(page.locator(control)).to_be_hidden()
     monkeypatch.setattr(live, "Stream", stream)
     page.click("#to-sessions")
@@ -1857,3 +1866,141 @@ def test_the_reason_a_delete_failed_is_in_view_from_low_in_a_long_list(page, ser
     page.click("#delete-yes")
     expect(page.locator("#status")).to_have_text(re.compile("^Could not move"))
     expect(page.locator("#status")).to_be_in_viewport()
+
+
+def test_a_title_written_after_a_session_shows_on_the_page_and_in_the_list_without_a_reload(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    finish_session(page)
+    title = page.locator("#session-title")
+    expect(title).to_have_text(SPOKEN)
+    expect(page.locator("#status")).to_have_text(re.compile("^Saved to transcripts/"))
+    server.titles_run.set()
+    expect(title).to_have_text("Shed Roof Repair")
+    server.titles_run.clear()
+    start_session(page)
+    expect(page.locator("#transcript")).to_contain_text(SPOKEN)
+    page.click("#toggle")
+    expect(title).to_have_text(SPOKEN)
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text([SPOKEN, "Shed Roof Repair"])
+    server.titles_run.set()
+    expect(page.locator("#sessions b")).to_have_text(["Shed Roof Repair", "Shed Roof Repair"])
+
+
+def test_a_title_can_be_edited_left_as_it_was_and_taken_away(page, server, old):
+    open_old(page, server)
+    title, box, edit = (page.locator(f"#{name}") for name in ("session-title", "title-box", "edit-title"))
+    when = "Call, 8 Dec 2025, 14:02"
+    expect(page.locator("#session-when")).to_have_text(when)
+    edit.click()
+    expect(box).to_be_focused()
+    expect(box).to_have_value("The water permit")
+    expect(title).to_be_hidden()
+    page.keyboard.type("Half")  # the old title is selected, so this replaces it
+    page.keyboard.press("Escape")
+    expect(title).to_have_text("The water permit")
+    expect(edit).to_be_focused()
+    edit.click()
+    page.keyboard.type("Half")
+    page.click("#notes")
+    expect(box).to_have_count(0)
+    expect(title).to_have_text("The water permit")
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL
+    edit.click()
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("Pond plans")
+    expect(edit).to_be_focused()
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL.replace("14:02\n\n", "14:02\n\nTitle typed in Verbatim: Pond plans\n\n")
+    expect(page.locator("#session-when")).to_have_text(when)
+    page.click("#to-sessions")
+    expect(page.locator("#sessions b")).to_have_text("Pond plans")
+    expect(page.locator("#sessions .open .when")).to_have_text(when)
+    page.click("#sessions .open")
+    expect(title).to_have_text("Pond plans")
+    edit.click()
+    page.keyboard.press("Backspace")
+    page.keyboard.press("Enter")
+    expect(title).to_have_text("The water permit")
+    assert (old / f"{OLD}.md").read_text() == OLD_CALL
+
+
+def test_a_title_can_be_typed_while_speakers_are_labelled(page, server):
+    name = finish_session_with_an_app(page, server, "call")
+    server.jobs_run.clear()
+    page.click("#label")
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    server.jobs_run.set()
+    expect(page.locator("#status")).to_have_text(f"Saved to transcripts/{name}.md")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    assert "\n\nTitle typed in Verbatim: Pond plans\n\n" in (server.folder / f"{name}.md").read_text()
+
+
+def test_a_title_that_arrives_while_the_user_types_one_does_not_disturb_it(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    finish_session(page)
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    page.click("#edit-title")
+    page.keyboard.type("Pond")
+    with page.expect_response(lambda response: "/title" in response.url and response.request.method == "POST"):
+        server.titles_run.set()
+    page.keyboard.type(" plans")
+    expect(page.locator("#title-box")).to_have_value("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+
+
+def test_the_first_words_can_be_kept_when_a_title_arrives_with_the_box_open(page, server, monkeypatch):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    server.titles_run.clear()
+    open_page(page, server)
+    name = finish_session(page)
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    page.click("#edit-title")
+    server.titles_run.set()
+    expect(page.locator("#session-title")).to_have_text("Shed Roof Repair")  # behind the box
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text(SPOKEN)
+    assert f"\n\nTitle typed in Verbatim: {SPOKEN}\n\n" in (server.folder / f"{name}.md").read_text()
+
+
+def test_a_title_that_is_not_saved_says_why(page, server, old):
+    open_old(page, server)
+    (old / f"{OLD}.md").unlink()
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#status")).to_have_text(f"transcripts/{OLD}.md is missing. Put it back, then try again.")
+    expect(page.locator("#session-title")).to_have_text("The water permit")
+    page.route("**/title?*", lambda route: route.abort())
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#status")).to_have_text(re.compile("^Could not save the title, because live.py did not reply."))
+    page.unroute("**/title?*")
+    (old / f"{OLD}.md").write_text(OLD_CALL)
+    page.click("#edit-title")
+    page.keyboard.type("Pond plans")
+    page.keyboard.press("Enter")
+    expect(page.locator("#session-title")).to_have_text("Pond plans")
+    expect(page.locator("#status")).to_have_text("")
+
+
+def test_a_file_with_no_speech_has_no_title_to_edit(page, server, monkeypatch):
+    async def nothing(path, speakers, clean=False):
+        return []
+
+    monkeypatch.setattr(test_live, "fake_transcribe_file", nothing)
+    open_page(page, server)
+    choose_file(page)
+    page.click("#toggle")
+    expect(page.locator("#session-when")).to_have_text(re.compile("^File, "))
+    expect(page.locator("#to-sessions")).to_be_enabled()  # the reply has been shown
+    expect(page.locator("#edit-title")).to_be_hidden()

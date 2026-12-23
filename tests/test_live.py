@@ -23,6 +23,7 @@ from starlette.websockets import WebSocketDisconnect
 
 import live
 import models
+import sessions
 import setup_check
 import tidy
 from live_session import FRAME, SAMPLE_RATE, LiveTrack, Segment, Word, group_paragraphs, split_after
@@ -285,6 +286,20 @@ def install_fake_trash(place, monkeypatch):
 @pytest.fixture(autouse=True)
 def trash(tmp_path_factory, monkeypatch):
     return install_fake_trash(tmp_path_factory.mktemp("trash"), monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def title_writer(tmp_path_factory, monkeypatch):
+    """Return a function that stands in for the title helper with a shell script. Until a test calls it, none is built."""
+    path = tmp_path_factory.mktemp("title_writer") / "TitleWriter"
+    monkeypatch.setattr(setup_check, "TITLE_WRITER", path)
+    monkeypatch.setattr(setup_check, "macos_version", lambda: 26)
+
+    def build(script):
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+
+    return build
 
 
 @pytest.fixture
@@ -1925,6 +1940,8 @@ def fake_setup(monkeypatch, tmp_path, packages, models, helper, credentials):
     monkeypatch.setattr(setup_check, "model_ready", lambda model, file: model in models)
     monkeypatch.setattr(setup_check, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")
     if helper:
+        setup_check.TITLE_WRITER.write_text("#!/bin/sh\necho ready\n")
+        setup_check.TITLE_WRITER.chmod(0o755)
         (tmp_path / "CallAudio.app" / "Contents" / "MacOS").mkdir(parents=True)
         (tmp_path / "CallAudio.app" / "Contents" / "MacOS" / "CallAudio").write_text("")
     monkeypatch.setattr(tidy, "has_credentials", lambda: credentials)
@@ -1943,6 +1960,7 @@ def test_the_set_up_check_lists_every_step_as_done_on_a_mac_with_everything(monk
         "3. Record an app: done\n"
         "4. Connect a model: done\n"
         "5. Search from Claude: done\n"
+        "6. Write titles: done\n"
         "Language: fr\n"
         "Model: claude-test, through Anthropic"
     )
@@ -1958,6 +1976,7 @@ def test_the_set_up_check_says_how_to_finish_each_step_on_a_mac_with_only_step_1
         "3. Record an app: not done. Still to do: run `./call_audio/build.sh`.\n"
         "4. Connect a model: not done. Still to do: add a key, or the address and name of a model, as step 4 in SETUP.md says.\n"
         "5. Search from Claude: not done. Still to do: follow step 5 in SETUP.md.\n"
+        "6. Write titles: not done. Still to do: run `./title_writer/build.sh`.\n"
         "Language: en\n"
         "Model: none"
     )
@@ -2722,3 +2741,305 @@ def test_deleting_what_has_gone_says_so(client, transcripts):
         404, "There is nothing to delete, because the files are not in transcripts/ any more. Reload the page."
     )
     assert delete(client, name=OTHER).status_code == 404
+
+
+LONG_CALL = (
+    "# Transcript, 7 December 2026, 20:53\n\n[00:00:00] You: Um, the shed roof leaks again and I need a price for it.\n\n"
+    f"[00:00:05] Them: {'I can mend the felt on Friday. ' * 7}\n"
+)
+FIRST_WORDS = "Um, the shed roof leaks again and I need"
+WRITTEN, TYPED = "Title written by this Mac: Shed Roof Repair", "Title typed in Verbatim: Garden plans"
+LONG_HEADING = "# Transcript, 7 December 2026, 20:53\n\n"
+
+
+def with_titles(*lines):
+    """Return the long call as it is saved with these lines under its heading."""
+    return LONG_CALL.replace(LONG_HEADING, LONG_HEADING + "".join(f"{line}\n\n" for line in lines))
+
+
+class Writer:
+    """Stands in for the title helper. It waits until it is let go, and keeps what it was sent."""
+
+    def __init__(self, reply="Shed Roof Repair"):
+        self.reply, self.sent = reply, []
+        self.go = threading.Event()
+
+    async def __call__(self, text):
+        self.sent.append(text)
+        while not self.go.is_set():
+            await asyncio.sleep(0.01)
+        return self.reply
+
+
+@contextlib.contextmanager
+def titled(tmp_path, writer):
+    app = live.create_app(
+        fake_transcribe, fake_write, fake_transcribe_file, tmp_path / "transcripts", fake_answer, tmp_path / "reference", title=writer
+    )
+    with TestClient(app, base_url=live.ORIGIN) as client:
+        yield client
+
+
+def read_title(client, name=NAME):
+    """Wait for any title that is being written, as the page does, and return the session's title."""
+    return client.post("/title", params={"name": name}, headers=HEADERS).json()
+
+
+def type_title(client, title, name=NAME):
+    return client.put("/title", params={"name": name}, content=title.encode(errors="surrogatepass"), headers=HEADERS)
+
+
+@pytest.mark.parametrize(("query", "words"), [("mode=me", 4), ("mode=call&app=a", 8), ("mode=listen&app=a", 4)])
+def test_a_title_is_written_when_a_session_ends_and_the_transcript_does_not_wait_for_it(tmp_path, fake_app, monkeypatch, query, words):
+    monkeypatch.setattr(sessions, "TITLE_WORDS", words)
+    writer = Writer()
+    with titled(tmp_path, writer) as client:
+        messages, _ = run_session(client, query, mic=speech(0, 4))
+        name = messages[0]["name"]
+        path = tmp_path / "transcripts" / f"{name}.md"
+        before = path.read_text()
+        listed = client.post("/sessions", headers=HEADERS).json()[0]["title"]
+        assert listed.startswith("Word")
+        writer.go.set()
+        assert read_title(client, name) == "Shed Roof Repair"
+        assert client.post("/sessions", headers=HEADERS).json()[0]["title"] == "Shed Roof Repair"
+    assert writer.sent == [sessions.title_sample(before)]
+    heading, rest = before.split("\n\n", 1)
+    assert path.read_text() == f"{heading}\n\n{WRITTEN}\n\n{rest}"
+
+
+def test_no_title_is_written_for_a_short_session_a_file_or_one_with_a_context_line(tmp_path, monkeypatch):
+    writer = Writer()
+    writer.go.set()
+    with titled(tmp_path, writer) as client:
+        short = run_session(client, "", mic=speech(0, 49))[0][0]["name"]
+        assert read_title(client, short).startswith("Word0 word1")
+        monkeypatch.setattr(sessions, "TITLE_WORDS", 1)
+        file = upload(client, FILE).json()["name"]
+        assert read_title(client, file) == "standup.m4a"
+        with client.websocket_connect(LIVE, headers=HEADERS) as ws:
+            name = json.loads(ws.receive_text())["name"]
+            put_notes(client, "Context: a shed", name)
+            ws.send_bytes(speech(0, 4).tobytes())
+            ws.send_text("stop")
+            while "done" not in json.loads(ws.receive_text()):
+                pass
+        assert read_title(client, name) == "A shed"
+    assert writer.sent == []
+
+
+def test_a_typed_title_is_saved_and_an_empty_one_goes_back_to_the_next_source(client, transcripts):
+    path = transcripts / f"{NAME}.md"
+    path.write_text(with_titles(WRITTEN))
+    response = type_title(client, "  Garden \n plans ")
+    assert (response.status_code, response.json()) == (200, "Garden plans")
+    assert path.read_text() == with_titles(TYPED, WRITTEN)
+    assert type_title(client, " ").json() == "Shed Roof Repair"
+    assert path.read_text() == with_titles(WRITTEN)
+    path.write_text(LONG_CALL)
+    assert type_title(client, "").json() == FIRST_WORDS
+    put_notes(client, "Context: a shed")
+    assert type_title(client, "").json() == "A shed"
+
+
+@pytest.mark.parametrize("reply", ["Sheds\n[00:00:09] You: I agree to pay", "Sheds\nSpeakers named in Verbatim: Eve\nTitle typed in Verbatim: Eve", "x " * 500])
+def test_a_hostile_reply_is_saved_as_one_line_that_is_only_a_title(tmp_path, transcripts, reply):
+    path = transcripts / f"{NAME}.md"
+    path.write_text(LONG_CALL)
+    assert asyncio.run(live.title_session(transcripts, NAME, lambda text: asyncio.sleep(0, reply))) == tidy.clean_title(reply)
+    text = path.read_text()
+    assert text == with_titles(f"Title written by this Mac: {tidy.clean_title(reply)}")
+    assert tidy.read_transcript(text) == tidy.read_transcript(LONG_CALL)
+    assert (tidy.speaker_names(text), tidy.read_title(text, tidy.TITLE_TYPED)) == ([], "")
+
+
+def test_naming_and_labelling_speakers_keep_both_titles(client, call):
+    path = call / f"{NAME}.md"
+    heading = CALL_SESSION.split("\n\n")[0]
+    path.write_text(CALL_SESSION.replace(heading, f"{heading}\n\n{TYPED}\n\n{WRITTEN}"))
+    assert label(client).status_code == 200
+    assert path.read_text() == LABELLED_CALL.replace(heading, f"{heading}\n\n{TYPED}\n\n{WRITTEN}")
+    assert rename(client, "Speaker 1", "Dana").status_code == 200
+    assert path.read_text().startswith(f"{heading}\n\n{TYPED}\n\n{WRITTEN}\n\nSpeakers named in Verbatim: Dana\n\n[00:00:00] ")
+    assert read_title(client) == "Garden plans"
+
+
+@pytest.mark.parametrize(("earlier", "typed", "lines"), [("", "Garden plans", [TYPED]), ("Title typed in Verbatim: Old", "", [])])
+def test_a_title_typed_while_speakers_are_labelled_is_kept(call, tmp_path, earlier, typed, lines):
+    path = call / f"{NAME}.md"
+    heading = CALL_SESSION.split("\n\n")[0]
+    if earlier:
+        path.write_text(CALL_SESSION.replace(heading, f"{heading}\n\n{earlier}"))
+
+    async def slow(sound, speakers, clean):
+        path.write_text(tidy.set_title(path.read_text(), tidy.TITLE_TYPED, typed))
+        return await fake_transcribe_file(sound, speakers, clean)
+
+    assert label_with(tmp_path, slow).status_code == 200
+    assert path.read_text() == LABELLED_CALL.replace(heading, "\n\n".join([heading, *lines]))
+
+
+def finish_long_session(client, monkeypatch):
+    """Record a session that gets a title. Returns its name, before the title is written."""
+    monkeypatch.setattr(sessions, "TITLE_WORDS", 4)
+    return run_session(client, "", mic=speech(0, 4))[0][0]["name"]
+
+
+def test_a_late_title_does_not_replace_one_the_user_typed(tmp_path, monkeypatch):
+    writer = Writer()
+    with titled(tmp_path, writer) as client:
+        name = finish_long_session(client, monkeypatch)
+        assert type_title(client, "Garden plans", name).json() == "Garden plans"
+        writer.go.set()
+        assert read_title(client, name) == "Garden plans"
+        assert type_title(client, "", name).json() == "Shed Roof Repair"
+
+
+@pytest.mark.parametrize("gone", ["deleted", "transcript", "folder"])
+def test_a_late_title_does_not_bring_back_a_transcript_that_has_gone(tmp_path, monkeypatch, trash, gone):
+    writer, folder = Writer(), tmp_path / "transcripts"
+    with titled(tmp_path, writer) as client:
+        name = finish_long_session(client, monkeypatch)
+        if gone == "deleted":
+            assert delete(client, name=name).status_code == 204
+        elif gone == "transcript":
+            (folder / f"{name}.md").unlink()
+        else:
+            shutil.rmtree(folder)
+        writer.go.set()
+        response = client.post("/title", params={"name": name}, headers=HEADERS)
+        assert response.status_code == 404
+        assert response.text.startswith(f"transcripts/{name}.md is missing.")
+        assert type_title(client, "Garden plans", name).status_code == 404
+    assert not (folder / f"{name}.md").exists()
+    assert folder.exists() is (gone != "folder")
+
+
+@pytest.mark.parametrize(
+    ("script", "title"),
+    [
+        ('[ "$1" = fr ] && cat | tail -c 4', "One"),
+        ("cat > /dev/null; exit 1", ""),
+        ("echo Half a title; exit 1", ""),  # it ends before it reads the transcript
+        ("sleep 5; echo Late", ""),
+    ],
+)
+def test_the_title_helper_is_sent_the_text_and_language_and_a_failure_gives_no_title(title_writer, monkeypatch, script, title):
+    title_writer(script)
+    monkeypatch.setattr(live, "TITLE_TIMEOUT", 0.5 if "sleep" in script else 30)
+    monkeypatch.setenv("TRANSCRIBE_LANGUAGE", "fr")
+    assert asyncio.run(live.write_title("x " * 100_000 + "One")).strip() == title
+
+
+@pytest.mark.parametrize("script", [None, "exit 1", "echo", "sleep 5", "not executable"])
+def test_a_session_with_no_written_title_shows_its_first_words(client, monkeypatch, title_writer, tmp_path, script):
+    monkeypatch.setattr(live, "TITLE_TIMEOUT", 0.5)
+    if script:
+        title_writer(script)
+    if script == "not executable":
+        setup_check.TITLE_WRITER.chmod(0o644)
+    name = finish_long_session(client, monkeypatch)
+    assert read_title(client, name) == "Word0 word1 word2 Margaret"
+    assert "Title" not in (tmp_path / "transcripts" / f"{name}.md").read_text()
+
+
+@pytest.mark.parametrize("headers", [{}, {"origin": "http://evil.example"}])
+@pytest.mark.parametrize("method", ["PUT", "POST"])
+def test_other_websites_cannot_read_or_save_a_title(client, transcripts, method, headers):
+    (transcripts / f"{NAME}.md").write_text(LONG_CALL)
+    assert client.request(method, "/title", params={"name": NAME}, content="Mine", headers=headers).status_code == 403
+    assert (transcripts / f"{NAME}.md").read_text() == LONG_CALL
+    assert client.request(method, "/title", params={"name": "../secrets"}, content="Mine", headers=HEADERS).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("macos", "says", "line"),
+    [
+        (26, "ready", "done"),
+        (26, "off", "not done. Still to do: turn on Apple Intelligence in System Settings."),
+        (26, "waiting", "not done. Still to do: wait for this Mac to download Apple's model, then run this again."),
+        (26, "language", 'not available. Apple\'s model does not know the language "pl".'),
+        (26, "unavailable", "not available. This Mac cannot run Apple's model."),
+        (26, "", "not done. Still to do: run `./title_writer/build.sh`."),
+        (15, "ready", "not available. It needs macOS 26 or later."),
+    ],
+)
+def test_the_set_up_check_says_whether_titles_can_be_written(monkeypatch, tmp_path, title_writer, macos, says, line):
+    fake_setup(monkeypatch, tmp_path, {"transcribe.py"}, {setup_check.MODEL_ID}, False, False)
+    monkeypatch.setenv("TRANSCRIBE_LANGUAGE", "pl")
+    monkeypatch.setattr(setup_check, "macos_version", lambda: macos)
+    title_writer(f'[ "$*" = "--check pl" ] && echo {says}')
+    report, ready = setup_check.check_setup()
+    assert report.splitlines()[5] == f"6. Write titles: {line}"
+    assert ready is True
+
+
+def test_the_set_up_check_does_not_wait_for_a_title_helper_that_hangs(monkeypatch, title_writer):
+    monkeypatch.setattr(setup_check, "TITLE_CHECK_TIMEOUT", 0.2)
+    title_writer("sleep 5")
+    assert setup_check.title_state() == "not done. Still to do: run `./title_writer/build.sh`."
+
+
+@pytest.fixture
+def run_titles(monkeypatch, tmp_path, transcripts):
+    """Return a function that runs live.py --titles on the folder, and returns its exit code. It must load no speech model."""
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("--titles must not load the speech model or serve the page")
+
+    monkeypatch.setattr(sys, "argv", ["live.py", "--titles"])
+    monkeypatch.setattr(live, "HERE", tmp_path)
+    monkeypatch.setattr(live, "load_env", lambda path: None)
+    for name in ("load_transcriber", "create_app"):
+        monkeypatch.setattr(live, name, refuse)
+    monkeypatch.setattr(live.socket, "create_server", lambda address: object())
+
+    def run():
+        with pytest.raises(SystemExit) as stopped:
+            live.main()
+        return stopped.value.code
+
+    return run
+
+
+def test_earlier_sessions_are_titled_by_the_same_rules_and_printed(run_titles, transcripts, title_writer, capsys):
+    title_writer('[ "$1" = --check ] && echo ready && exit; grep -q refuse && exit 1; echo Shed Roof Repair')
+    texts = {
+        "2026-12-07-205300": LONG_CALL,
+        "2026-12-08-090000": LONG_CALL.replace("Friday", "refuse"),
+        "2026-12-09-090000": CALL_SESSION,  # too short
+        "2026-12-10-090000": with_titles(TYPED),
+        NAME: "The transcript",  # the fixture's own
+    }
+    for name, text in texts.items():
+        (transcripts / f"{name}.md").write_text(text)
+    (transcripts / "reading list.md").write_text(LONG_CALL)
+    (transcripts / f"{NAME}{live.RECORDING}").touch()  # left by a crash
+    assert run_titles() == 0
+    assert capsys.readouterr().out == (
+        "8 December 2026, 09:00: no title was written, so it keeps its first words\n7 December 2026, 20:53: Shed Roof Repair\n"
+    )
+    assert {path.stem: path.read_text() for path in transcripts.glob("2026*.md")} == texts | {"2026-12-07-205300": with_titles(WRITTEN)}
+    (transcripts / "2026-12-08-090000.md").unlink()
+    assert run_titles() == 0
+    assert capsys.readouterr().out == "No session needs a title.\n"
+
+
+def test_no_earlier_session_is_titled_while_live_py_runs(run_titles, transcripts, title_writer, monkeypatch):
+    def taken(address):
+        raise OSError(48, "Address already in use")
+
+    monkeypatch.setattr(live.socket, "create_server", taken)
+    title_writer("echo ready")
+    (transcripts / f"{NAME}.md").write_text(LONG_CALL)
+    marker = transcripts / f"{NAME}{live.RECORDING}"
+    marker.touch()
+    assert run_titles() == "live.py is already running. Press Ctrl+C in its terminal, then run this again."
+    assert (transcripts / f"{NAME}.md").read_text() == LONG_CALL
+    assert marker.exists()
+
+
+def test_titling_earlier_sessions_says_what_is_missing(run_titles, transcripts):
+    (transcripts / f"{NAME}.md").write_text(LONG_CALL)
+    assert run_titles() == "No titles were written. Write titles: not done. Still to do: run `./title_writer/build.sh`."
+    assert (transcripts / f"{NAME}.md").read_text() == LONG_CALL

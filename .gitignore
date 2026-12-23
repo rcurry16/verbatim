@@ -18,6 +18,7 @@ REVIEW.md
 
 # Built or cached
 call_audio/CallAudio.app/
+title_writer/TitleWriter
 __pycache__/
 .mypy_cache/
 .pytest_cache/

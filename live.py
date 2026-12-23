@@ -62,7 +62,7 @@ from models import (
     run_answer,
     run_tidy,
 )
-from sessions import FILE_TYPES, NAME_PATTERN, RECORDING, audio_path, session_kind
+from sessions import FILE_TYPES, NAME_PATTERN, RECORDING, audio_path, needs_title, session_kind, title_sample
 
 TRANSCRIPT_MODE = "verbatim"
 PORT = 8778
@@ -70,6 +70,7 @@ ORIGIN = f"http://localhost:{PORT}"
 HERE = Path(__file__).parent
 MODES = {"me", "call", "listen"}  # your microphone, your microphone and an app, an app only
 MAX_GAP = 0.5  # seconds a stream can fall behind before the gap is filled with silence
+TITLE_TIMEOUT = 30  # seconds for Apple's model to write a title. It takes 2 to 8
 FILE_TIMEOUT = 1800  # seconds. A 16-minute recording takes about 25 with speakers
 TRACKS = {"you", "them", "file"}  # the microphone, the app, an uploaded file
 NAME_MAX = 40  # characters in a speaker's name
@@ -82,6 +83,9 @@ USAGE_HEADER = (
 
 TranscribeAny = Callable[[np.ndarray, bool, bool], tuple[str, list[Word]]]
 """Takes audio, whether to time each word, and whether to drop filler words and repeats. Returns the text and words."""
+
+WriteTitle = Callable[[str], Awaitable[str]]
+"""Takes part of a transcript. Returns a title, or nothing if there is none. It may hold several lines."""
 
 TranscribeFile = Callable[[Path, bool, bool], Awaitable[list[Segment]]]
 """Takes an audio file, whether to label speakers, and whether to drop filler words. Returns its sentences, or raises
@@ -109,7 +113,7 @@ def load_transcriber() -> TranscribeAny:
 
     path = snapshot_download(setup_check.MODEL_ID)
     processor = AutoProcessor.from_pretrained(path)
-    language = os.environ.get("TRANSCRIBE_LANGUAGE") or setup_check.LANGUAGE
+    language = setup_check.chosen_language()
     try:
         # Before the model loads, so a wrong code is reported in a second or two. The processor's template refuses it
         processor.apply_transcription_request(np.zeros(SAMPLE_RATE, dtype=np.float32), language=language)
@@ -399,6 +403,58 @@ async def run_transcribe(path: Path, speakers: bool, clean: bool) -> list[Segmen
         raise failed from None
 
 
+async def write_title(text: str) -> str:
+    """Write a title with Apple's model on this Mac, using the TitleWriter helper. Returns nothing if that fails.
+
+    The user did not ask for a title, so the terminal says why there is none, and the page does not.
+    """
+    if not setup_check.TITLE_WRITER.exists():  # it is an optional step
+        return ""
+    process = await asyncio.create_subprocess_exec(
+        setup_check.TITLE_WRITER, setup_check.chosen_language(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+    )
+    try:
+        async with asyncio.timeout(TITLE_TIMEOUT):
+            output, _ = await process.communicate(text.encode())
+    except TimeoutError:
+        print("No title was written: Apple's model took too long.", file=sys.stderr, flush=True)
+        return ""
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    return "" if process.returncode else output.decode(errors="replace")
+
+
+async def title_session(folder: Path, name: str, write: WriteTitle) -> str:
+    """Write a title for a session and save it in its transcript. Returns the title, or nothing if there is none.
+
+    The transcript is read again after the wait, so changes made meanwhile are kept, and one that has gone stays gone.
+    """
+    path = folder / f"{name}.md"
+    try:
+        title = tidy.clean_title(await write(title_sample(path.read_text())))
+        if not title or not path.exists():
+            return ""
+        save(path, tidy.set_title(path.read_text(), tidy.TITLE_WRITTEN, title))
+    except (OSError, UnicodeError) as error:
+        print(f"Could not write a title for {path.name}: {error}", file=sys.stderr, flush=True)
+        return ""
+    return title
+
+
+async def title_earlier(folder: Path) -> None:
+    """Write a title for each saved session that needs one, newest first, and print it."""
+    names = sorted((path.stem for path in folder.glob("*.md") if re.fullmatch(NAME_PATTERN, path.stem)), reverse=True)
+    wanted = [name for name in names if needs_title(folder, name)]
+    for name in wanted:
+        title = await title_session(folder, name, write_title)
+        when = tidy.format_date(datetime.strptime(name, "%Y-%m-%d-%H%M%S"))
+        print(f"{when}: {title or 'no title was written, so it keeps its first words'}", flush=True)
+    if not wanted:
+        print("No session needs a title.")
+
+
 def load_env(path: Path) -> None:
     """Set the variables in an env file, such as ANTHROPIC_API_KEY or TRANSCRIBE_LANGUAGE. Ones already set in the terminal are kept.
 
@@ -476,11 +532,13 @@ def create_app(
     ask: Ask,
     reference: Path,
     reveal: Callable[[Path], None] = show_in_finder,
+    title: WriteTitle = write_title,
 ) -> Starlette:
     """Build the web app. Transcripts, notes, drafts and audio are saved in the folder.
 
     Write makes a draft with the connected model. Ask answers the user's own question
     about a session, using any files in the reference folder. Reveal shows a saved file to the user.
+    Title writes a title when a session ends.
     """
     tidying = asyncio.Lock()  # one at a time, so a second press cannot start another draft
     uploading = asyncio.Lock()  # each file loads its own copy of the model
@@ -491,6 +549,7 @@ def create_app(
     recording: set[str] = set()  # the sessions that have not ended
     running: Counter[str] = Counter()  # how many of Label speakers, Tidy up and answers run for each session
     working = [Middleware(Working, running)]
+    titling: dict[str, asyncio.Task[str]] = {}  # the titles that are being written, by session
     deleted: set[str] = set()  # the sessions moved to the Trash since live.py started
 
     def in_trash(name: str) -> bool:
@@ -643,6 +702,10 @@ def create_app(
             before = folder / f"{name}-before-labels.md"
             if not before.exists():  # the first copy is the text as the session left it, so a second press keeps it
                 save(before, text)
+            # A title can be typed or written during the wait, so keep the ones the file has now
+            now = transcript.read_text() if transcript.exists() else text
+            for source in (tidy.TITLE_WRITTEN, tidy.TITLE_TYPED):
+                body = tidy.set_title(body, source, tidy.read_title(now, source))
             save(transcript, body)
         return JSONResponse(
             {"paragraphs": [asdict(paragraph) for paragraph in paragraphs], "saved": f"{folder.name}/{transcript.name}"}
@@ -727,6 +790,30 @@ def create_app(
         save(path, text)
         return JSONResponse([asdict(paragraph) for paragraph in saved_paragraphs(text)])
 
+    def start_title(name: str) -> None:
+        """Start writing a title for a session that has just ended, if it needs one."""
+        if needs_title(folder, name):
+            titling[name] = asyncio.create_task(title_session(folder, name, title))
+            titling[name].add_done_callback(lambda _: titling.pop(name, None))
+
+    async def session_heading(request: Request) -> Response:
+        """Send a session's title, once any that is being written is ready. A PUT first saves the title the user typed.
+
+        An empty one takes away the title typed before.
+        """
+        name = session_name(request)
+        path = folder / f"{name}.md"
+        if request.method == "PUT":
+            typed = tidy.clean_title((await request.body()).decode(errors="replace"))
+            if path.exists():
+                save(path, tidy.set_title(path.read_text(), tidy.TITLE_TYPED, typed))
+        elif name in titling:
+            await asyncio.wait([titling[name]])
+        text = read_file(name, "")
+        if not text:
+            return PlainTextResponse(f"{folder.name}/{path.name} is missing. Put it back, then try again.", 404)
+        return JSONResponse(tidy.session_title(text, read_file(name, "-notes")))
+
     def describe_draft(name: str, result: tidy.Draft, writer: str, lines: list[tidy.Line], text: str, markdown: str) -> dict:
         """Return a draft as the page shows it, with the transcript as the model read it."""
         return {
@@ -772,6 +859,8 @@ def create_app(
             return PlainTextResponse(
                 f"There is nothing to delete, because the files are not in {folder.name}/ any more. Reload the page.", 404
             )
+        if what == "session" and name in titling:
+            titling[name].cancel()  # or it could save the transcript just as it goes
         # The transcript goes last. If another file cannot be moved, the session is still in the list to try again
         files.sort(key=lambda path: (path.name == f"{name}.md", path.name))
         try:
@@ -968,6 +1057,8 @@ def create_app(
                         saved = text
                 if message:
                     await send(message)
+            if saved:
+                start_title(name)
             await send({"done": True, "saved": f"{folder.name}/{transcript.name}" if saved else None})
 
         recording.add(name)
@@ -1007,6 +1098,7 @@ def create_app(
             Route("/sessions", sessions, methods=["POST"]),  # as for /cost
             Route("/session", session, methods=["POST"]),
             Route("/rename", rename, methods=["POST"]),
+            Route("/title", session_heading, methods=["POST", "PUT"]),
             Route("/notes", notes, methods=["PUT"]),
             Route("/delete", delete, methods=["POST"]),
             Route("/tidy", draft, methods=["POST"], middleware=working),
@@ -1018,16 +1110,32 @@ def create_app(
 
 
 def main() -> None:
-    """Load the model, then serve the page. With --check, report on the set-up steps instead."""
+    """Load the model, then serve the page.
+
+    With --check, report on the set-up steps instead. With --titles, write titles for earlier sessions instead.
+    """
     load_env(HERE / ".env")
     if sys.argv[1:] == ["--check"]:
         report, ready = setup_check.check_setup()
         print(report)
         sys.exit(0 if ready else 1)
-    listener = socket.create_server(("127.0.0.1", PORT))
+    titles = sys.argv[1:] == ["--titles"]
+    try:
+        listener = socket.create_server(("127.0.0.1", PORT))
+    except OSError:
+        if titles:
+            sys.exit("live.py is already running. Press Ctrl+C in its terminal, then run this again.")
+        raise
     # Only one live.py can hold the port, so nothing records yet and any marker is left from a crash
     for marker in (HERE / "transcripts").glob(f"*{RECORDING}"):
         marker.unlink(missing_ok=True)
+    if titles:
+        state = setup_check.title_state()
+        if state != "done":
+            sys.exit(f"No titles were written. Write titles: {state}")
+        with contextlib.suppress(KeyboardInterrupt):
+            asyncio.run(title_earlier(HERE / "transcripts"))
+        sys.exit(0)
     print("Loading the model...", flush=True)
     app = create_app(
         load_transcriber(),

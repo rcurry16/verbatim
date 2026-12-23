@@ -12,6 +12,8 @@ Two optional features need a model that you connect. It can be a model on your o
 
 Verbatim comes with no model for these. Without one, everything else works.
 
+Each session can also get a title that says what it was about, once you set that up. Apple's model writes it on your Mac, so the text stays there.
+
 Claude Desktop and Claude Code can also search your past sessions. This is off until you set it up. It sends the text that Claude looks up to Anthropic, never the audio. See [Search past sessions from Claude](#search-past-sessions-from-claude).
 
 ![The page after a call, in dark mode. A strip of coloured pixels across the top shows who spoke when. Rough notes are on the left. The transcript is in the middle, with a name on each paragraph. The question box and an answer are on the right.](docs/screenshot.png)
@@ -43,7 +45,7 @@ The page shows only what you have set up. To see what else there is, run `uv run
 
 Type rough notes beside the transcript. They are saved as you type. You can keep editing them after you press Stop, or when you open the session again.
 
-Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic. It is also the session's title in the list.
+Start a line with `Context:` to say what the session is, such as `Context: call with Sam about the March talk` or `Context: voice memo from my phone`. Tidy up reads it as background, not as a topic. It is also the session's title, unless you type another. See [Titles](#titles).
 
 After a session, click a time in the transcript, or anywhere on the strip at the top, to hear it from there. A call plays both sides together. To record another, press "‹ Sessions".
 
@@ -67,9 +69,29 @@ Git ignores `transcripts/`. Press Ctrl+C in the terminal to quit.
 The start page lists every session that has a transcript, newest first. Click one to open it, with its transcript, notes, audio, answers and last draft. You can edit the notes, ask questions and press "Tidy up", as you can when a session has just ended.
 
 - The strip on each session shows who spoke when. You are above the line and everyone else is below it. A column's height is the length of the word said then, not how loud it was. A gap is a silence.
-- The title is the `Context:` line in your notes. Without one, it is the name of the file it came from, or the first words said.
+- Each session shows its title, with the date and time beside it. See [Titles](#titles).
 - A session that still records is not in the list, so a second tab cannot open it.
 - The list is read from `transcripts/` each time, so changes you make to the files show. If the audio has gone, the rest still opens.
+
+### Titles
+
+A few seconds after a Me, Call or Listen session ends, your Mac writes it a title, such as "Shed Roof Repair". It uses the model that comes with macOS, so the text stays on your Mac and it costs nothing. It needs step 6 in [SETUP.md](SETUP.md).
+
+To change a title, open the session, press "Edit title", type a new one and press Enter. Escape, or a click elsewhere, leaves it as it was. You can do this without step 6 too.
+
+The title is the first of these that there is:
+
+1. The title you typed.
+2. The `Context:` line in your notes.
+3. The name of the file, for a recording you picked.
+4. The title your Mac wrote.
+5. The first words said.
+
+- If you empty the title, it goes back to the next one in the list.
+- Your Mac writes no title for a session under 50 words, or for one that already has a title from 1, 2 or 3.
+- It reads the start, middle and end of a long session, not all of it. The title can be vague or wrong.
+- The transcript file holds the title on a line under its heading: "Title typed in Verbatim" or "Title written by this Mac".
+- To title the sessions you already have, press Ctrl+C where `live.py` runs, then run `uv run live.py --titles`. It follows the same rules, and prints each title.
 
 ### Delete a session
 
