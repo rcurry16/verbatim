@@ -4,7 +4,7 @@ Local speech-to-text for a Mac with Apple silicon, built on Cohere Transcribe 2 
 
 ## Check command
 
-Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py` and `transcribe.py`, then pytest on every file in `tests/` except `test_page.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
+Run `./check.sh` before saying a change is done. It runs ruff on every Python file, mypy on `live.py`, `live_session.py`, `tidy.py`, `claude.py`, `model_server.py`, `transcribe.py`, `models.py` and `setup_check.py`, then pytest on every file in `tests/` except `test_page.py`. The tests use fake models, and run `claude.py` and `model_server.py` against stand-ins for their servers, so they need no downloads beyond the packages `uvx` fetches, and no key.
 
 ## Page tests
 
@@ -13,20 +13,21 @@ Run `./check-page.sh` after any change to `live.html`. It runs `tests/test_page.
 ## How it fits together
 
 - `live.py` is a Starlette app on `localhost:8778`. It serves `live.html` and its Dock icon (`icon.png`), takes microphone audio over a WebSocket and saves sessions to `transcripts/`.
+- `models.py` and `setup_check.py` hold what `live.py` uses that needs no web request: calling a model, and saying what is set up. Neither may import `live`. `live.py` runs as a script, so an import would load a second copy of it.
 - `live_session.py` turns a stream of audio into committed text. `LiveTrack` re-transcribes the current utterance as it grows and commits it on a pause.
 - `transcribe.py` transcribes a file. `live.py` runs it with `--json` for File mode, and for Label speakers, which names the voices in a session's app sound after it ends.
 - `tidy.py` holds the prompt for a draft, transcript parsing and draft formatting. It imports nothing heavy, so it also holds the small checks the scripts share, such as `language_error`. `chosen_model` says which model the user connected: the server that `TRANSCRIBE_MODEL_URL` and `TRANSCRIBE_MODEL` name, or Claude. If only part of a server is set it returns None, never Claude, so text meant for the user's own Mac is not sent to Anthropic.
 - `claude.py` and `model_server.py` each call a model, and behave the same to `live.py`. They read the system and user messages as JSON, print the answer, and print what the call used as JSON between two of `USAGE_MARK`: when the reply starts, and at the end. So a call that is cut short still has its model. `claude.py` calls the Anthropic API. `model_server.py` calls any server with an OpenAI-style API, with the standard library only. `--answer` asks for a quick answer to a question, not a draft.
-- `run_model` in `live.py` runs the right script for both Tidy up (`run_tidy`) and questions (`run_answer`, through `POST /answer`). `explain_failure` turns an exit code into a message. `build_question_prompt` builds a question's prompt from the transcript and notes the page sends, the files in `reference/` and any file chosen on the page. What each call used goes in the session's model record, `NAME-model.md`, and the usage log.
+- `run_model` in `models.py` runs the right script for both Tidy up (`run_tidy`) and questions (`run_answer`, through `POST /answer`). `explain_failure` turns an exit code into a message. `build_question_prompt` builds a question's prompt from the transcript and notes the page sends, the files in `reference/` and any file chosen on the page. What each call used goes in the session's model record, `NAME-model.md`, and the usage log.
 - The Questions panel in `live.html` holds each answer as an item, made by `addItem`: the question, the time, the answer and the files sent. Requests run side by side. `clearItems` stops them and empties the panel when the next session starts. `/answer` names the files it sent in an `X-Files` header. `POST /cost` returns the session's estimated cost, from the calls `spend` in `live.py` has counted since it started, or null for a model server, whose prices are not known.
 - Verbatim is a notetaker. Nothing uses a model while a session records, and the page hides the panel until it ends. Keep it that way. `test_nothing_on_the_page_uses_a_model_while_a_session_records` checks it.
-- `transcripts/model-usage.csv` is the usage log. `log_usage` in `live.py` adds one row for each call to a model, with its tokens and a cost. The cost is an estimate, from the prices in `PRICES`, which name the date they were checked. A model that is not in `PRICES` has an "unknown" cost, never 0. The log holds no words from a session.
+- `transcripts/model-usage.csv` is the usage log. `log_usage` in `live.py` adds one row for each call to a model, with its tokens and a cost. The cost is an estimate, from the prices in `PRICES` in `models.py`, which name the date they were checked. A model that is not in `PRICES` has an "unknown" cost, never 0. The log holds no words from a session.
 - `live.html` has three views, set by `showView`: the start page, a session that records, and one that has ended or been opened again. Start and Stop are one button, which moves between them. `drawStrip` draws who spoke when, as pixels: You above the line, everyone else below. `drawLevels` draws loudness while a session records.
-- `POST /sessions` lists the sessions with a transcript, except one that still records, and `POST /session` sends one. There is no index: both read `transcripts/` each time. `session_kind` tells Me, Call, Listen and File apart by their audio files. `tidy.read_draft` and `read_record` read back what `tidy.format_draft` and `format_answer` wrote, so change each pair together.
+- `POST /sessions` lists the sessions with a transcript, except one that still records, and `POST /session` sends one. There is no index: both read `transcripts/` each time. `session_kind` tells Me, Call, Listen and File apart by their audio files. `tidy.read_draft` and `models.read_record` read back what `tidy.format_draft` and `models.format_answer` wrote, so change each pair together.
 - `POST /rename` names a speaker in the saved transcript (`name_speaker`). The "Speakers named in Verbatim" line under the heading lists the names given, so `tidy.read_transcript` can tell a name from a colon in the text.
 - `call_audio/` is a Swift helper that records one app's sound and sends it to `live.py` over a Unix socket. macOS gives it silence unless it runs as its own app, so `live.py` starts it with `open`.
 
-`uv run live.py --check` prints which steps in `SETUP.md` are done (`check_setup`), then exits. It loads no model and opens no port. If `SETUP.md` gains or loses a step, change `check_setup` and its tests to match.
+`uv run live.py --check` prints which steps in `SETUP.md` are done (`check_setup` in `setup_check.py`), then exits. It loads no model and opens no port. If `SETUP.md` gains or loses a step, change `check_setup` and its tests to match.
 
 The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it loads and when it regains focus, and hides what is not. It does not nudge people to set things up: the README, `SETUP.md` and `live.py --check` do that. `test_a_page_with_nothing_set_up_shows_only_what_works` checks it.
 
@@ -34,7 +35,7 @@ The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it 
 
 ## Conventions
 
-- Dependencies live in each script's inline `# /// script` block. There is no `pyproject.toml`. `check.sh` lints every Python file, and type checks the six files named above. If one of those files gains a dependency, add it to the matching `--with` list in `check.sh`. The `anthropic` version there must match the one in `claude.py`. The exception is `transcribe.py`: mypy checks it without torch, transformers or pyannote, and treats them as untyped, so the check stays light. It has no tests, because it loads the model when it starts.
+- Dependencies live in each script's inline `# /// script` block. There is no `pyproject.toml`. `check.sh` lints every Python file, and type checks the eight files named above. If one of those files gains a dependency, add it to the matching `--with` list in `check.sh`. The `anthropic` version there must match the one in `claude.py`. The exception is `transcribe.py`: mypy checks it without torch, transformers or pyannote, and treats them as untyped, so the check stays light. It has no tests, because it loads the model when it starts.
 - Settings a user may change are read from the environment: `TRANSCRIBE_LANGUAGE`, `TRANSCRIBE_MODEL_URL`, `TRANSCRIBE_MODEL`, `TRANSCRIBE_MODEL_KEY` and `TRANSCRIBE_CLAUDE_MODEL`. `live.py` loads `.env` (`load_env`) and the scripts it runs inherit it. Add new ones the same way, so a pull never conflicts with someone's settings. List each one in `.env.example`, commented out.
 - `transformers` is pinned to a commit, and `pyannote.audio` to a version. `share_window_passes` in `transcribe.py` patches pyannote internals, so recheck it before changing that pin.
 - Routes that save files or return session data, and the WebSocket, check the `Origin` header (`session_name()` in `live.py` does it for every route about one session). Any website can send requests to a localhost port, so add the check to any new route like these.
@@ -48,7 +49,7 @@ The page asks `live.py` what is set up (`/apps`, `/speakers`, `/model`) when it 
 
 The tests and their data are in `tests/`. The code they import is one folder up, so `check.sh` and `check-page.sh` set `PYTHONPATH`. To run one test by hand, set it too.
 
-- `test_live.py` covers `live.py` and `live_session.py`. `fake_transcribe` reads numbered words back from the loudness of synthetic audio, so tests can check exact text.
+- `test_live.py` covers `live.py`, `live_session.py`, `models.py` and `setup_check.py`. `fake_transcribe` reads numbered words back from the loudness of synthetic audio, so tests can check exact text.
 - `test_page.py` covers `live.html`. Each test starts `live.py`'s app on a free port. The fake microphone plays `speech(0, 4)`, so a session's text is exact.
 - `test_tidy.py` covers `tidy.py` against `tests/test_data/`, which holds an invented call. Keep test data invented. Never add a real transcript.
 

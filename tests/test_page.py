@@ -15,6 +15,8 @@ import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
 import live
+import models
+import setup_check
 import tidy
 from live_session import Segment
 
@@ -67,8 +69,8 @@ class Server:
         listener = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://localhost:{listener.getsockname()[1]}"
         monkeypatch.setattr(live, "ORIGIN", self.url)
-        monkeypatch.setattr(live, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")  # not built
-        monkeypatch.setattr(live, "speaker_model_ready", lambda: self.speakers_ready)
+        monkeypatch.setattr(setup_check, "CALL_AUDIO_APP", tmp_path / "CallAudio.app")  # not built
+        monkeypatch.setattr(setup_check, "speaker_model_ready", lambda: self.speakers_ready)
         for name in ("TRANSCRIBE_MODEL_URL", "TRANSCRIBE_MODEL", "TRANSCRIBE_CLAUDE_MODEL"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(tidy, "has_credentials", lambda: True)
@@ -110,7 +112,7 @@ class Server:
 
     def build_helper(self, apps):
         """Stand in for the CallAudio helper, with these apps running."""
-        helper = live.CALL_AUDIO_APP / "Contents" / "MacOS" / "CallAudio"
+        helper = setup_check.CALL_AUDIO_APP / "Contents" / "MacOS" / "CallAudio"
         helper.parent.mkdir(parents=True)
         helper.write_text(f"#!/bin/sh\necho '{json.dumps(apps)}'\n")
         helper.chmod(0o755)
@@ -526,7 +528,7 @@ def test_a_question_is_sent_with_enter_and_shift_enter_adds_a_line(page, server)
     expect(page.locator("#question")).to_have_value("What rate?\nAnd when?")
     assert sent == []
     page.keyboard.press("Enter")
-    expect(newest(page, ".said")).to_have_text(f"{live.QUESTION_PROMPT}|{asked('What rate? And when?')}")
+    expect(newest(page, ".said")).to_have_text(f"{models.QUESTION_PROMPT}|{asked('What rate? And when?')}")
     assert newest(page, ".asked").text_content() == "What rate?\nAnd when?"
     expect(page.locator("#question")).to_have_value("")
     page.fill("#question", "Who spoke?")
@@ -567,7 +569,7 @@ def test_a_question_sends_the_transcript_grey_text_too_the_notes_and_the_files(p
     transcript = "You: What is the rate?\nThem: It is nine hundred"
     material = "Reference material:\n\n## rates.md\n\nThe day rate is 900.\n\n## cv.txt\n\nTen years of plumbing."
     assert newest(page, ".said").text_content() == (
-        f"{live.QUESTION_PROMPT}\n\n{material}|{asked('What did they say?', transcript, 'Ask about VAT')}"
+        f"{models.QUESTION_PROMPT}\n\n{material}|{asked('What did they say?', transcript, 'Ask about VAT')}"
     )
     [record] = server.folder.glob("*-model.md")
     assert re.search(r"^## Ask, .+\n\nQuestion: What did they say\?\n", record.read_text(), re.MULTILINE)
@@ -877,7 +879,7 @@ NO_REPLY = (
     [
         ("no key", "Could not answer the question. Claude needs a sign-in."),
         ("silent", "Could not answer the question. The model gave no answer. Press Ask again."),
-        ("cut off", f"{live.QUESTION_PROMPT}| Claude stopped early."),
+        ("cut off", f"{models.QUESTION_PROMPT}| Claude stopped early."),
     ],
 )
 def test_a_question_that_fails_says_why_and_stays_in_the_box(page, server, question, shown):

@@ -184,7 +184,7 @@ Each draft and each question adds one row to `transcripts/model-usage.csv`. Open
 A row has the time, the session, the kind of call, the model, the four token counts and the estimated cost in US dollars. It never holds words from your transcript, notes, questions or answers.
 
 - Verbatim knows prices for Claude only. For any other model the cost says "unknown". A model on your own Mac costs nothing to use. For an online one, look at your account with that service.
-- The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `live.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
+- The cost is an estimate. It uses Anthropic's prices on 16 December 2026, which are in `PRICES` in `models.py`. Your bill is in the [Anthropic Console](https://platform.claude.com).
 - The four kinds of token (input, cache write, cache read and output) have different prices. If a price changes, use the token counts and [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) to work out the cost again.
 - "at least" means the call was cut short, by starting a new session, closing the page or a time limit. Anthropic still bills it, but the output tokens are unknown, so the cost leaves them out.
 - "unknown" for a Claude call means the model has no price in `PRICES`, or the call was stopped before Claude started to reply.
