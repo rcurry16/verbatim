@@ -251,6 +251,8 @@ class LiveTrack:
         timed = [Word(word.text.strip(), start + word.start, start + word.end) for word in words]
         if timed:  # the words must match the text, so it can be cut between them
             timed[0] = timed[0]._replace(text=self._restore_case(timed[0].text))
+            # Music or noise can start an utterance long before the first word
+            start = max(start, timed[0].start - PREROLL_FRAMES * FRAME / SAMPLE_RATE)
         return Segment(self.speaker, start, end_sample / SAMPLE_RATE, self._restore_case(text), final, tuple(timed))
 
     def _restore_case(self, text: str) -> str:
