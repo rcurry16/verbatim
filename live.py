@@ -44,7 +44,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 import setup_check
 import tidy
-from live_session import SAMPLE_RATE, LiveTrack, Paragraph, Segment, Transcribe, Word, group_paragraphs
+from live_session import SAMPLE_RATE, LiveTrack, Paragraph, Segment, Transcribe, Word, ends_sentence, group_paragraphs
 from models import (
     REFERENCE_TYPES,
     UNKNOWN,
@@ -365,7 +365,7 @@ def sentences(words: list[dict]) -> list[Segment]:
             found.append(Segment(speaker, word["start"], word["end"], text, True))
         else:
             found[-1] = replace(found[-1], end=word["end"], text=f"{found[-1].text} {text}")
-        ended = text.rstrip("\"')”’").endswith((".", "?", "!"))
+        ended = ends_sentence(text)
     return found
 
 
@@ -1035,7 +1035,8 @@ def create_app(
 
         async def publish() -> None:
             """Save committed text and send changes to the page until every track has finished."""
-            shown, saved = None, None
+            grouped, shown, saved = None, None, None
+            paragraphs: list[Paragraph] = []
             finished = False
             while not finished:
                 await asyncio.sleep(0.05)
@@ -1047,7 +1048,10 @@ def create_app(
                     for stream in streams:
                         stream.fill_gap(time.monotonic() - clock)
                 message: dict = {"call": {"level": call.take_level(), "heard": call.heard}} if call else {}
-                paragraphs = group_paragraphs(segment for stream in streams for segment in stream.track.segments)
+                segments = [stream.track.segments for stream in streams]
+                if segments != grouped:  # on a long call, too slow to do 20 times a second for nothing
+                    paragraphs = group_paragraphs(segment for track in segments for segment in track)
+                    grouped = segments
                 if paragraphs != shown:
                     shown = paragraphs
                     message["paragraphs"] = [asdict(paragraph) for paragraph in paragraphs]

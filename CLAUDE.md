@@ -14,7 +14,7 @@ Run `./check-page.sh` after any change to `live.html`. It runs `tests/test_page.
 
 - `live.py` is a Starlette app on `localhost:8778`. It serves `live.html` and its Dock icon (`icon.png`), takes microphone audio over a WebSocket and saves sessions to `transcripts/`.
 - `models.py` and `setup_check.py` hold what `live.py` uses that needs no web request: calling a model, and saying what is set up. Neither may import `live`. `live.py` runs as a script, so an import would load a second copy of it.
-- `live_session.py` turns a stream of audio into committed text. `LiveTrack` re-transcribes the current utterance as it grows and commits it on a pause.
+- `live_session.py` turns a stream of audio into committed text. `LiveTrack` re-transcribes the current utterance as it grows and commits it on a pause, with the time of each word. `group_paragraphs` uses those times to cut a committed block where the other person starts to talk.
 - `transcribe.py` transcribes a file. `live.py` runs it with `--json` for File mode, and for Label speakers, which names the voices in a session's app sound after it ends.
 - What Tidy up writes is a draft in the code, and "tidied notes" on the page and in the README.
 - `tidy.py` holds the prompt for a draft, transcript parsing and draft formatting. It imports nothing heavy, so it also holds the small checks the scripts share, such as `language_error`. `chosen_model` says which model the user connected: the server that `TRANSCRIBE_MODEL_URL` and `TRANSCRIBE_MODEL` name, or Claude. If only part of a server is set it returns None, never Claude, so text meant for the user's own Mac is not sent to Anthropic.
