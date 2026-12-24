@@ -218,6 +218,107 @@ def test_short_utterances_with_short_pauses_share_a_paragraph_up_to_its_limit():
     assert [(p.start, p.final) for p in paragraphs] == [(0, "At 0. At 5."), (10, "At 10. At 15."), (20, "At 20.")]
 
 
+def talk(speaker, *words):
+    """Return a saved segment of (text, start) words. Each word lasts 0.5 s."""
+    timed = tuple(Word(text, start, start + 0.5) for text, start in words)
+    return Segment(speaker, timed[0].start - 0.5, timed[-1].end, " ".join(word.text for word in timed), True, timed)
+
+
+def spoken(segments):
+    return [(p.speaker, p.start, p.final) for p in group_paragraphs(segments)]
+
+
+LONG = talk("Them", ("We", 1), ("moved", 2), ("it", 3), ("to", 4), ("May", 5), ("because", 6), ("of", 7), ("rain.", 8))
+
+
+def test_a_reply_lands_where_it_was_said_in_a_long_block():
+    assert spoken([LONG, talk("You", ("Yeah.", 4.25))]) == [
+        ("Them", 0.5, "We moved it to"),
+        ("You", 3.75, "Yeah."),
+        ("Them", 5, "May because of rain."),
+    ]
+
+
+def test_each_reply_to_a_long_block_gets_its_own_place():
+    # Both replies are one saved segment, because the pause between them is under a second
+    assert spoken([LONG, talk("You", ("Yeah.", 2.1), ("Right.", 3.4))])[0::2] == [
+        ("Them", 0.5, "We moved"),
+        ("Them", 3, "it to May because of rain."),
+    ]
+    assert spoken([LONG, talk("You", ("Yeah.", 2.1)), talk("You", ("Right.", 5.1))]) == [
+        ("Them", 0.5, "We moved"),
+        ("You", 1.6, "Yeah."),
+        ("Them", 3, "it to May"),
+        ("You", 4.6, "Right."),
+        ("Them", 6, "because of rain."),
+    ]
+
+
+def test_a_reply_near_the_end_of_a_sentence_goes_after_it():
+    block = talk("Them", ("Is", 1), ("it", 1.5), ("May?", 2), ("I", 2.5), ("think", 3), ("so.", 3.5))
+    assert spoken([block, talk("You", ("Yes.", 1.6))]) == [
+        ("Them", 0.5, "Is it May?"),
+        ("You", 1.1, "Yes."),
+        ("Them", 2.5, "I think so."),
+    ]
+    assert spoken([block, talk("You", ("Yes.", 3.1))]) == [("Them", 0.5, "Is it May? I think so."), ("You", 2.6, "Yes.")]
+
+
+def test_a_reply_still_being_said_is_placed_too():
+    paragraphs = group_paragraphs([LONG, Segment("You", 4.1, 9, "Yeah but", False)])
+    assert [(p.speaker, p.final, p.live) for p in paragraphs] == [
+        ("Them", "We moved it to", ""),
+        ("You", "", "Yeah but"),
+        ("Them", "May because of rain.", ""),
+    ]
+
+
+def test_a_block_nobody_talks_over_stays_whole():
+    # You start before it and carry on after a split, which is not a new reply
+    before = talk("You", ("So", 0.2), ("then", 0.6), ("we", 1.0), ("went", 1.4))
+    after = Segment("You", 1.9, 9, "home and", False)
+    assert spoken([before, LONG, after]) == [
+        ("You", -0.3, "So then we went"),
+        ("Them", 0.5, LONG.text),
+        ("You", 1.9, ""),
+    ]
+    assert spoken([LONG]) == [("Them", 0.5, LONG.text)]
+
+
+def test_a_reply_during_a_long_last_word_goes_after_it():
+    block = replace(LONG, end=12, words=(*LONG.words[:-1], Word("rain.", 8, 12)))
+    assert [text for _, _, text in spoken([block, talk("You", ("Yeah.", 9))])] == [LONG.text, "Yeah."]
+
+
+def test_cutting_a_block_keeps_words_the_model_could_not_time():
+    block = replace(LONG, text="We moved it to 5 May because of rain.")
+    assert [text for _, _, text in spoken([block, talk("You", ("Yeah.", 4.1))])] == [
+        "We moved it to",
+        "Yeah.",
+        "5 May because of rain.",
+    ]
+
+
+def test_saved_words_have_their_times_in_the_session():
+    track = LiveTrack("You", fake_transcribe)
+    play(track, np.concatenate([silence(1), speech(0, 4), silence(1)]))
+    [segment] = track.segments
+    assert [word.text for word in segment.words] == ["Word0", "word1", "word2", "Margaret"]
+    assert [word.start for word in segment.words] == pytest.approx([1, 1.5, 2, 2.5], abs=FRAME / SAMPLE_RATE)
+
+
+def test_a_reply_after_a_split_lands_between_the_right_words():
+    them, you = LiveTrack("Them", fake_transcribe), LiveTrack("You", fake_transcribe)
+    play(them, speech(0, 60))
+    finish(them)
+    # Word 40 starts at 20 s, in the second block, whose first word has its capital taken away
+    play(you, np.concatenate([silence(20.1), speech(90, 1)]))
+    finish(you)
+    paragraphs = group_paragraphs(them.segments + you.segments)
+    assert [p.speaker for p in paragraphs] == ["Them", "Them", "You", "Them"]
+    assert [p.final for p in paragraphs[1:]] == [expected(36, 5), "Word90", expected(41, 19)]
+
+
 def test_transcript_has_times_and_names_but_no_unfinished_text():
     paragraphs = group_paragraphs([Segment("You", 3725.9, 3730, "Hello.", True), Segment("Them", 3731, 3732, "Hi", False)])
     text = live.format_transcript(paragraphs, datetime(2026, 12, 7, 9, 5))
