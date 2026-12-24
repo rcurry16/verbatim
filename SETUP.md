@@ -47,17 +47,15 @@ It prints one line for each step on this page. A step that is not done shows wha
 
 ## 2. Label speakers (optional)
 
-This lets `transcribe.py --speakers`, the File mode in the page and the "Label speakers" button after a Call or Listen start each paragraph with "Speaker 1", "Speaker 2" and so on. It uses [pyannote](https://github.com/pyannote/pyannote-audio), which also runs on your Mac.
+This lets `transcribe.py --speakers`, the File mode in the page and the "Label speakers" button after a Call or Listen start each paragraph with "Speaker 1", "Speaker 2" and so on. It uses [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization), a model from NVIDIA that also runs on your Mac.
 
-The model is free, but you must accept its terms first:
+```bash
+uvx --from huggingface_hub hf download nvidia/Nemotron-3-Diarization
+```
 
-1. Create a free account at [huggingface.co](https://huggingface.co/join), if you don't have one.
-2. Open the [`speaker-diarization-community-1` model page](https://huggingface.co/pyannote/speaker-diarization-community-1) and accept the terms.
-3. Create an access token at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens). The "Read" type is enough.
-4. Log in with that token: `uvx --from huggingface_hub hf auth login`
-5. Download the model: `uvx --from huggingface_hub hf download pyannote/speaker-diarization-community-1`
+It needs no account, and is about 0.4 GB.
 
-If the download says you don't have access, check that you accepted the terms with the same account.
+Verbatim used pyannote for this before. If you set that up, run the command above, or the button and the box stay hidden.
 
 ## 3. Record an app (optional)
 
@@ -213,7 +211,7 @@ Without this step, a session's title is its first words, unless you type one or 
 You download each model yourself, under its own licence:
 
 - Cohere Transcribe 2 Nano: Apache 2.0
-- pyannote `speaker-diarization-community-1`: CC BY 4.0, after you accept its terms
+- Nemotron 3 Diarization: [OpenMDW 1.1](https://openmdw.ai/license/1-1/)
 - The model you connect in step 4: under its own licence, or the terms of the service you use
 
 ## If something goes wrong

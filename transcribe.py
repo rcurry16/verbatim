@@ -3,66 +3,75 @@
 # dependencies = [
 #   "transformers[torch,audio] @ git+https://github.com/huggingface/transformers@39bae62e69e3d9414f6bbe397c6c7feddd8efeb7",
 #   "torchcodec",
-#   "pyannote.audio==4.2.0",
 # ]
 # ///
 """Transcribe an audio file locally with Cohere Transcribe 2 Nano."""
 import argparse
 import gc
+import itertools
 import json
 import os
 import sys
 
 import torch
 from jinja2 import TemplateError
-from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+from transformers import AutoModelForAudioFrameClassification, AutoModelForSpeechSeq2Seq, AutoProcessor
 from transformers.audio_utils import load_audio
 
 import tidy
 
 MODEL_ID = "CohereLabs/cohere-transcribe-2.0-nano"
-SPEAKER_MODEL_ID = "pyannote/speaker-diarization-community-1"
+SPEAKER_MODEL_ID = "nvidia/Nemotron-3-Diarization"
 LANGUAGE = os.environ.get("TRANSCRIBE_LANGUAGE") or "en"  # live.py passes on what .env sets
 SAMPLE_RATE = 16000
-SECONDS_BETWEEN_WINDOWS = 2.0
-SPEAKERS_PER_WINDOW = 3
-
-
-def share_window_passes(pipeline):
-    """Make pyannote analyse each audio window once, not once per speaker slot.
-
-    pyannote sends the same window SPEAKERS_PER_WINDOW times in a row, each with a different
-    speaker mask. Its voiceprint model can take all the masks for a window together.
-    This relies on pyannote internals, so recheck it before changing the pinned version.
-    """
-    model = pipeline._embedding.model_
-    original_forward = model.forward
-
-    def forward(waveforms, weights=None):
-        if weights is None:
-            return original_forward(waveforms)
-        masks = weights.unflatten(0, (-1, SPEAKERS_PER_WINDOW))
-        return original_forward(waveforms[::SPEAKERS_PER_WINDOW], weights=masks).flatten(0, 1)
-
-    model.forward = forward
-    pipeline.embedding_batch_size = 32 * SPEAKERS_PER_WINDOW
+SPEAKER_CHUNK = (340, 40)  # what the speaker model hears at a time and how far it looks ahead, in 80 ms steps
+SPEAKER_FRAME = 0.01  # seconds of sound for each of its answers
 
 
 def find_speaker_turns(audio, device):
-    """Return (start, end, speaker) for each stretch of speech, in seconds."""
-    os.environ["PYANNOTE_METRICS_ENABLED"] = "false"
-    from pyannote.audio import Pipeline
+    """Return (start, end, speaker) for each stretch of speech, in seconds. Finds up to 8 speakers."""
+    processor = AutoProcessor.from_pretrained(SPEAKER_MODEL_ID)
+    model = AutoModelForAudioFrameClassification.from_pretrained(SPEAKER_MODEL_ID).to(device)
+    # A long recording in one go needs several times the memory, so it goes through in chunks, as live audio would
+    processor.streaming_modes = {"long": SPEAKER_CHUNK}
+    processor.set_streaming_mode("long")
+    heard, cache = [], None  # the cache is how the model knows a voice from an earlier chunk
+    start = frames = 0
+    last = False
+    while not last:
+        first = not heard
+        size = processor.num_samples_first_audio_chunk if first else processor.num_samples_per_audio_chunk
+        last = start + size >= len(audio)
+        inputs = processor(
+            audio[start : start + size],
+            sampling_rate=SAMPLE_RATE,
+            is_streaming=True,
+            is_first_audio_chunk=first,
+            is_last_audio_chunk=last,
+        ).to(device, dtype=model.dtype)
+        with torch.inference_mode():
+            outputs = model(**inputs, speaker_cache=cache)
+        cache = outputs.speaker_cache
+        heard.append(outputs.logits[0].sigmoid().cpu())
+        frames += processor.num_mel_frames_per_step
+        start = processor.audio_chunk_start(frames)
 
-    pipeline = Pipeline.from_pretrained(SPEAKER_MODEL_ID).to(device)
-    pipeline._segmentation.step = SECONDS_BETWEEN_WINDOWS
-    share_window_passes(pipeline)
-    waveform = torch.from_numpy(audio).unsqueeze(0)
-    turns = pipeline({"waveform": waveform, "sample_rate": SAMPLE_RATE}).exclusive_speaker_diarization
-    return [(turn.start, turn.end, speaker) for turn, _, speaker in turns.itertracks(yield_label=True)]
+    # One speaker at a time: the likeliest in each frame, or -1 where the model hears nobody
+    chance, speakers = torch.cat(heard).max(dim=1)
+    speakers[chance <= 0.5] = -1
+    turns, position = [], 0
+    for speaker, stretch in itertools.groupby(speakers.tolist()):
+        end = position + len(list(stretch))
+        if speaker >= 0:
+            turns.append((position * SPEAKER_FRAME, end * SPEAKER_FRAME, speaker))
+        position = end
+    return turns
 
 
 def name_speakers(words, turns):
     """Return a name such as "Speaker 1" for each word, from the turn nearest its midpoint."""
+    if not turns:  # the speaker model can hear nobody in faint speech that still has words
+        return ["Speaker 1"] * len(words)
     names = {}
     found = []
     for word in words:
@@ -142,7 +151,7 @@ if timed["unaligned_words"]:
     print(f"Left out, no timing found: {timed['unaligned_words']}", file=sys.stderr)
 
 # The speech model and its output are done with. On a long recording they hold most of the Mac's graphics memory,
-# and the speaker model then runs so short of it that a 45-minute call did not finish in 30 minutes
+# which can leave the speaker model so short of it that it takes many times longer
 device = torch.device(model.device)
 del model, inputs, outputs
 gc.collect()
