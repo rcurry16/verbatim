@@ -12,8 +12,8 @@ import tidy
 
 HERE = Path(__file__).parent
 MODEL_ID = "CohereLabs/cohere-transcribe-2.0-nano"
-MODEL_FILE = "model.safetensors"  # the largest file of the model, so a download that stopped early lacks it
-SPEAKER_MODEL_ID = "pyannote/speaker-diarization-community-1"
+MODEL_FILE = "model.safetensors"  # the largest file of either model, so a download that stopped early lacks it
+SPEAKER_MODEL_ID = "nvidia/Nemotron-3-Diarization"
 LANGUAGE = "en"  # used unless TRANSCRIBE_LANGUAGE is set, for example in .env
 CALL_AUDIO_APP = HERE / "call_audio" / "CallAudio.app"
 TITLE_WRITER = HERE / "title_writer" / "TitleWriter"
@@ -34,7 +34,7 @@ def model_ready(model: str, file: str) -> bool:
 
 def speaker_model_ready() -> bool:
     """Say whether the speaker model has been downloaded, so speakers can be labelled without the network."""
-    return model_ready(SPEAKER_MODEL_ID, "config.yaml")
+    return model_ready(SPEAKER_MODEL_ID, MODEL_FILE)
 
 
 def packages_ready(script: str) -> bool:

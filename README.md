@@ -130,7 +130,8 @@ If several people speak in the app, press "Label speakers" under the strip after
 - It replaces the app's text, so some words can change. The first time you press it, the transcript as it was is saved beside it, as `NAME-before-labels.md`. Later presses leave that copy alone, so it does not hold edits you made in between.
 - In a Call, the app's text is every paragraph marked "Them", "Speaker 1", "Speaker 2" and so on, or with a name you gave on the page. Everything else in the file stays, such as what "You" said and notes you typed. In a Listen, every paragraph that starts with a time is replaced.
 - Name the speakers after you label them. Labelling again numbers them afresh, so names you gave on the page go. A name you typed into the file yourself is kept, so in a Call that person's words would appear twice.
-- `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and three minutes.
+- `live.py` runs `transcribe.py` for this, as it does for a file. On a 16 GB Mac, a 45-minute call took between one and four minutes.
+- It can tell up to 8 voices apart. With more, some people share a number.
 - It needs step 2 in [SETUP.md](SETUP.md). Until then the button does not show.
 - It drops filler words if "Remove filler words" is ticked when you press it.
 
@@ -219,9 +220,7 @@ WAV, MP3 and M4A work. Add any of these options:
 - `--language fr` sets the language. Without it, the language is English.
 - `--clean` drops filler words, such as "um" and "you know", and words said twice. On a 16-minute recording it cut about one word in seven.
 
-With `--speakers`, the plain transcript appears first, then the labelled one. Only the labelled one is saved if you add `> transcript.txt`. A 16-minute recording took about 25 seconds with `--speakers`, and about 10 seconds without. Check the labels where people talk over each other or swap quickly. Words there can go to the wrong person.
-
-`transcribe.py` turns off pyannote's usage reporting.
+With `--speakers`, the plain transcript appears first, then the labelled one. Only the labelled one is saved if you add `> transcript.txt`. A 17-minute recording took about 17 seconds with `--speakers`, and about 10 seconds without. It can tell up to 8 voices apart. Check the labels where people talk over each other or swap quickly. Words there can go to the wrong person.
 
 ## What a model costs
 

@@ -243,8 +243,8 @@ def format_paragraph(paragraph: Paragraph) -> str:
     return f"{tidy.format_clock(paragraph.start)} {name}{paragraph.final}"
 
 
-def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tuple[str, list[Paragraph]]:
-    """Return a saved transcript with the app's paragraphs replaced by these, and the paragraphs for the page to show.
+def replace_app_text(text: str, said: list[Segment], microphone: bool) -> tuple[str, list[Paragraph]]:
+    """Return a saved transcript with what was said in the app in place of its paragraphs, and the paragraphs for the page.
 
     Everything else stays as the file has it: the heading, what You said, and any line the user added or renamed.
     The app's paragraphs are the ones marked Them or Speaker 1, 2 and so on. In a session with no microphone and no
@@ -255,6 +255,7 @@ def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tup
     text = tidy.SPEAKERS_LINE.sub("", text)
     call = microphone or bool(re.search(r"^\[\d+:\d\d:\d\d\] (?:You|Them): ", text, re.MULTILINE))
     kept: list[tuple[int, str]] = []  # the whole second each kept block belongs to, and its text
+    replies: list[Segment] = []  # when You spoke, so the app's text is cut there as it was in the session
     app_first: dict[int, bool] = {}  # whether the app's paragraph came first in a second, as the session saved it
     second = -1  # so the heading stays first
     for block in re.split(r"\n\s*\n", text.strip()):
@@ -269,9 +270,12 @@ def replace_app_text(text: str, found: list[Paragraph], microphone: bool) -> tup
                 if from_app:
                     continue
                 at = second if at is None else at
+                # A block starts about half a second before its first word, and its saved time is rounded down
+                replies.append(Segment("You", second + 1, second + 1, "", True))
             lines.append(line)
         if lines:
             kept.append((second if at is None else at, "\n".join(lines)))
+    found = [paragraph for paragraph in group_paragraphs([*replies, *said]) if paragraph.final]
     # A saved time is a whole second, so paragraphs that start in the same second keep the order the session gave them.
     # sorted() is stable, so blocks with the same rank stay in the order they were in
     blocks: list[tuple[int, int, str, Paragraph | None]] = [
@@ -361,10 +365,12 @@ def sentences(words: list[dict]) -> list[Segment]:
     ended = True
     for word in words:
         text, speaker = word["text"], word["speaker"]
+        timed = Word(text, word["start"], word["end"])
         if ended or found[-1].speaker != speaker:
-            found.append(Segment(speaker, word["start"], word["end"], text, True))
+            found.append(Segment(speaker, timed.start, timed.end, text, True, (timed,)))
         else:
-            found[-1] = replace(found[-1], end=word["end"], text=f"{found[-1].text} {text}")
+            last = found[-1]
+            found[-1] = replace(last, end=timed.end, text=f"{last.text} {text}", words=(*last.words, timed))
         ended = ends_sentence(text)
     return found
 
@@ -682,7 +688,7 @@ def create_app(
         async with uploading:
             text = transcript.read_text()  # before the wait, in case the folder is moved meanwhile
             try:
-                found = group_paragraphs(await transcribe_file(sound, True, request.query_params.get("clean") == "1"))
+                said = await transcribe_file(sound, True, request.query_params.get("clean") == "1")
             except FileTooLong:
                 return PlainTextResponse(
                     "Labelling took too long, so the transcript is as it was. For a session this long, run this in the "
@@ -691,14 +697,13 @@ def create_app(
                 )
             except FileError as error:
                 return PlainTextResponse(str(error), 500)
-            found = [paragraph for paragraph in found if paragraph.final]
-            if not found:
+            if not said:
                 return PlainTextResponse(
                     "No speech was found in the app's sound, so the transcript is as it was. "
                     "Click a time in the transcript to hear what was recorded.",
                     422,
                 )
-            body, paragraphs = replace_app_text(text, found, (folder / f"{name}-you.wav").exists())
+            body, paragraphs = replace_app_text(text, said, (folder / f"{name}-you.wav").exists())
             before = folder / f"{name}-before-labels.md"
             if not before.exists():  # the first copy is the text as the session left it, so a second press keeps it
                 save(before, text)

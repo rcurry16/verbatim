@@ -2190,10 +2190,13 @@ def test_timed_words_become_sentences_split_at_each_change_of_speaker():
         {"text": "is", "start": 2.4, "end": 2.6, "speaker": "Speaker 1"},
     ]
     assert live.sentences(words) == [
-        Segment("Speaker 1", 0.0, 0.5, "Hi.", True),
-        Segment("Speaker 1", 0.6, 1.4, "Is it booked?”", True),
-        Segment("Speaker 2", 2.0, 2.3, "Yes", True),
-        Segment("Speaker 1", 2.3, 2.6, "it is", True),
+        Segment("Speaker 1", 0.0, 0.5, "Hi.", True, (Word("Hi.", 0.0, 0.5),)),
+        Segment(
+            *("Speaker 1", 0.6, 1.4, "Is it booked?”", True),
+            (Word("Is", 0.6, 0.8), Word("it", 0.8, 1.0), Word("booked?”", 1.0, 1.4)),
+        ),
+        Segment("Speaker 2", 2.0, 2.3, "Yes", True, (Word("Yes", 2.0, 2.3),)),
+        Segment("Speaker 1", 2.3, 2.6, "it is", True, (Word("it", 2.3, 2.4), Word("is", 2.4, 2.6))),
     ]
 
 
@@ -2201,7 +2204,9 @@ def test_transcribe_py_is_run_offline_and_its_last_line_is_read(fake_uv, tmp_pat
     words = [{"text": "Hi.", "start": 0.0, "end": 0.5, "speaker": "Speaker 1"}]
     log = tmp_path / "args"
     fake_uv(f"echo \"$@\" > {log}; echo \"$HF_HUB_OFFLINE\" >> {log}; echo noise; echo '{json.dumps(words)}'")
-    assert asyncio.run(live.run_transcribe(tmp_path / "a.m4a", True, True)) == [Segment("Speaker 1", 0.0, 0.5, "Hi.", True)]
+    assert asyncio.run(live.run_transcribe(tmp_path / "a.m4a", True, True)) == [
+        Segment("Speaker 1", 0.0, 0.5, "Hi.", True, (Word("Hi.", 0.0, 0.5),))
+    ]
     args, offline = log.read_text().splitlines()
     assert args.split()[:4] == ["run", "--offline", "--quiet", "--script"]
     assert args.split()[-4:] == [str(tmp_path / "a.m4a"), "--json", "--speakers", "--clean"]
@@ -2327,6 +2332,45 @@ def test_a_call_has_its_speakers_labelled_and_keeps_what_you_said(client, call):
     assert (call / f"{NAME}.md").read_text() == LABELLED_CALL
     assert sorted(path.name for path in call.iterdir()) == [f"{NAME}-before-labels.md", f"{NAME}-them.wav", f"{NAME}.md"]
     assert (call / f"{NAME}-before-labels.md").read_text() == CALL_SESSION
+
+
+def label_talk(call, tmp_path, saved, *segments):
+    """Label a call saved with these lines, whose app's sound holds these segments. Returns the lines it has now."""
+
+    async def transcribe_file(path, speakers, clean):
+        return list(segments)
+
+    (call / f"{NAME}.md").write_text("# Transcript\n\n" + "\n\n".join(saved) + "\n")
+    assert label_with(tmp_path, transcribe_file).status_code == 200
+    return (call / f"{NAME}.md").read_text().removeprefix("# Transcript\n\n").rstrip("\n").split("\n\n")
+
+
+def test_labelling_keeps_a_reply_between_the_sentences_it_was_said_between(call, tmp_path):
+    saved = ["[00:00:10] Them: we moved it to may because", "[00:00:12] You: Yeah.", "[00:00:13] Them: of rain"]
+    sentences = [
+        Segment("Speaker 1", 10.2, 11.5, "We moved it.", True),
+        Segment("Speaker 1", 11.7, 12.9, "It is in May.", True),
+        Segment("Speaker 1", 13.2, 15.0, "That is because of rain.", True),
+    ]
+    assert label_talk(call, tmp_path, saved, *sentences) == [
+        "[00:00:10] Speaker 1: We moved it. It is in May.",
+        "[00:00:12] You: Yeah.",
+        "[00:00:13] Speaker 1: That is because of rain.",
+    ]
+
+
+def test_labelling_keeps_a_reply_in_the_middle_of_a_long_sentence(call, tmp_path):
+    saved = ["[00:00:00] Them: we moved it to", "[00:00:03] You: Yeah.", "[00:00:05] Them: may because of rain"]
+    assert label_talk(call, tmp_path, saved, replace(LONG, speaker="Speaker 1", start=1)) == [
+        "[00:00:01] Speaker 1: We moved it",
+        "[00:00:03] You: Yeah.",
+        "[00:00:04] Speaker 1: to May because of rain.",
+    ]
+
+
+def test_a_note_typed_in_a_call_does_not_cut_what_was_said(call, tmp_path):
+    saved = ["[00:00:00] Them: we moved it to may because of rain", "A note I typed in."]
+    assert label_talk(call, tmp_path, saved, replace(LONG, speaker="Speaker 1", start=1))[-1] == f"[00:00:01] Speaker 1: {LONG.text}"
 
 
 def test_labelling_a_session_twice_changes_nothing_more(client, call):
