@@ -307,6 +307,23 @@ def test_saved_words_have_their_times_in_the_session():
     assert [word.start for word in segment.words] == pytest.approx([1, 1.5, 2, 2.5], abs=FRAME / SAMPLE_RATE)
 
 
+def test_a_block_that_opens_with_music_is_timed_from_its_first_word():
+    def transcribe(audio, timestamps):
+        _, words = fake_transcribe(audio, True)
+        words = [word for word in words if not word.text.lower().startswith("word5")]  # words 50 to 59 are the music
+        return " ".join(word.text for word in words), words if timestamps else []
+
+    them, you = LiveTrack("Them", transcribe), LiveTrack("You", fake_transcribe)
+    play(them, np.concatenate([silence(1), speech(50, 10), speech(0, 4)]))
+    finish(them)
+    play(you, np.concatenate([silence(3), speech(90, 1)]))
+    finish(you)
+    [block] = them.segments
+    assert block.text == "word0 word1 word2 Margaret"
+    assert block.start == pytest.approx(5.5, abs=FRAME / SAMPLE_RATE)  # word 0 is at 6 s
+    assert [p.speaker for p in group_paragraphs(them.segments + you.segments)] == ["You", "Them"]
+
+
 def test_a_reply_after_a_split_lands_between_the_right_words():
     them, you = LiveTrack("Them", fake_transcribe), LiveTrack("You", fake_transcribe)
     play(them, speech(0, 60))
